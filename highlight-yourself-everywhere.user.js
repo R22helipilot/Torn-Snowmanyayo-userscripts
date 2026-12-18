@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Torn - Highlight Yourself Everywhere
 // @namespace    https://www.torn.com/userscripts/snowmanyayo/highlight-myself
-// @version      3.1.0
-// @description  Highlight yourself in Torn lists. Includes 20-100% background opacity, colour settings and page controls. Forums are off by default. No API key required.
+// @version      3.1.1
+// @description  Highlight yourself in Torn lists. No API key required.
 // @author       Snowmanyayo [4465060]
 // @match        https://www.torn.com/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=torn.com
@@ -17,7 +17,7 @@
 // @license      MIT
 // ==/UserScript==
 
-/*
+/* Includes 20-100% background opacity, colour settings and page controls. Forums are off by default. 
  * Single-file replacement. No companion script or external library required.
  * Retains the published script name, namespace and smh2_configuration key.
  * New opacity values are percentages: 20, 30, ... 100; default 100.
