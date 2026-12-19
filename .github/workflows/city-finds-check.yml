@@ -1,0 +1,32 @@
+name: Check City Finds Enhanced
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'city-finds-enhanced.user.js'
+      - 'tools/check-city-finds.py'
+      - '.github/workflows/city-finds-check.yml'
+  pull_request:
+    paths:
+      - 'city-finds-enhanced.user.js'
+      - 'tools/check-city-finds.py'
+      - '.github/workflows/city-finds-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source without persisting credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check JavaScript syntax without executing the userscript
+        run: node --check city-finds-enhanced.user.js
+      - name: Check release metadata and original v1.3.2 integrity
+        run: python3 tools/check-city-finds.py
