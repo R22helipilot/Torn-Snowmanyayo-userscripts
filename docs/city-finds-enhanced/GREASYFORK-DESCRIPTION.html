@@ -1,0 +1,60 @@
+<h2>Torn - City Finds Enhanced</h2>
+
+<div style="background-color: #173b28; color: #f2fff5; border: 1px solid #438b58;">
+<p><strong>Find the items. Stop hunting for tiny icons.</strong></p>
+<p>Clear map highlights, numbered markers, Locate controls and an optional recent-finds summary.</p>
+<p><strong>Automatic map startup. No API key needed for highlighting. Manual collection only.</strong></p>
+</div>
+
+<h3>What does it do?</h3>
+<p>City Finds Enhanced makes recognised items on Torn's loaded City Map easier to spot. The panel appears automatically when the map is loaded and visible, without needing to enable it through Torn's map-options menu.</p>
+<ul>
+<li><strong>Clear highlights and numbered markers:</strong> spot recognised items and match them to the item list.</li>
+<li><strong>Locate controls:</strong> centre the map on a selected item when its coordinates are available, with a visible-marker fallback where possible.</li>
+<li><strong>Colourful map status:</strong> see whether the loaded map contains items, is confirmed clear, or cannot yet be fully checked.</li>
+<li><strong>Next-check countdown:</strong> a confirmed empty map shows the next normal daily spawn chance in hours and minutes, with a time-progress bar.</li>
+<li><strong>Simple colour settings:</strong> choose your highlight, selected-item and status-accent colours from the map or Torn Preferences.</li>
+<li><strong>Collapsible sections:</strong> keep Recent finds, API controls and Settings tidy. Recent finds remembers whether you leave it open or closed.</li>
+</ul>
+<p><strong>You collect every item yourself.</strong> The script does not automatically collect items, simulate game clicks or reload the page.</p>
+
+<h3>Optional recent-finds summary</h3>
+<p>Add your own Torn API key to load pickup counts for <strong>today, 7 days and 30 days</strong>, an estimated 30-day value, your best individually priced find, your latest pickup and the update time. Loaded prices can also show an estimated value for recognised items still on the map.</p>
+<p><strong>API results load only when you press the load button.</strong> They do not refresh automatically after collection. The map tools work without an API key.</p>
+
+<details>
+<summary><strong>API setup and controls</strong></summary>
+<p>Open <strong>Finds summary / prices (optional API)</strong> and choose prices only or the 30-day summary with prices.</p>
+<p>For prices only, a <strong>Public</strong> key is sufficient. For collection history, use a dedicated <strong>Custom</strong> key allowing <code>user:log</code>, restricted to <strong>City find</strong>, plus <code>torn:logtypes</code> and <code>torn:items</code>. A Full Access key also permits history, but grants more access than this script needs.</p>
+<p>Use Torn's <a href="https://www.torn.com/api.html">API page and Custom Key Builder</a>. Selection requirements are documented in the <a href="https://www.torn.com/swagger.php">official API reference</a>.</p>
+<p><strong>Save &amp; load</strong> saves the key locally and requests your chosen results. On later visits, use <strong>Load summary</strong> or <strong>Load prices</strong>.</p>
+<p><strong>Clear summary</strong> removes the loaded results and prices but keeps the key. <strong>Forget key</strong> removes the saved key and clears those results without resetting your colours. It does not revoke the key at Torn.</p>
+<p>Keep the page visible while loading. Seven- and thirty-day counts cover Torn calendar days including the update day and count pickup log entries, not spawn dates. Prices are estimates, not historical prices or sale proceeds. Missing prices and incomplete history are flagged.</p>
+</details>
+
+<h3>Your API key and privacy</h3>
+<p><strong>Your API key is saved locally when you choose Save &amp; load and sent only to Torn's API.</strong> Finds history and prices stay in page memory; the script does not save them between visits or share them with the author or another service.</p>
+<p>Appearance preferences and the Recent finds open/closed choice are also saved locally. There are no third-party analytics, external code libraries or personal API keys bundled with the script.</p>
+<details>
+<summary><strong>About local key storage</strong></summary>
+<p>Userscript-manager storage is preferred. When that facility is unavailable, Torn's browser storage is used with a warning because other scripts on Torn may be able to read it. Use a restricted key.</p>
+<p>Browser or userscript-manager backups and synchronisation are outside this script's control. Never publish your key or share an export containing it.</p>
+</details>
+
+<h3>Installation</h3>
+<p>Install through a browser or app that supports userscripts, allow access to Torn's City and Preferences pages, and reload <strong>City &rarr; Map</strong>. Keep only one copy enabled. The map panel starts automatically; API results remain optional and manually loaded.</p>
+
+<details>
+<summary><strong>Countdown, map status and compatibility</strong></summary>
+<p><strong>Midnight is a spawn chance, not a guarantee.</strong> The countdown estimates the next <strong>00:00 TCT (UTC)</strong> using your device clock. Its progress bar shows time towards midnight, not your chance of finding an item.</p>
+<p>Torn's <a href="https://wiki.torn.com/wiki/Awareness">Awareness guide</a> explains that players must have been active during the preceding 24 hours for the normal daily spawn chance. The script cannot increase Awareness or force new items to appear.</p>
+<p><strong>Map clear</strong> refers to the map already loaded in your browser. After midnight, reload the City Map manually. <strong>Scan now</strong> rereads the loaded map; it does not fetch a new one. <strong>Map not confirmed</strong> is not proof that the map is empty.</p>
+<p>Version 1.3.2 has been reported working in an iPad/Tampermonkey setup. Offline Chromium checks also cover the main controls and touch-style startup. Not every browser, device or userscript manager has been tested; compatibility depends on the host, its permissions and Torn's page structure.</p>
+</details>
+
+<hr>
+
+<h3>Support and optional tips</h3>
+<p>Report issues through this listing's Feedback page. Include the script version, device, browser, userscript manager and a screenshot with private information removed. <strong>Never post your API key.</strong></p>
+<p>Found it useful? <a href="https://www.torn.com/profiles.php?XID=4465060"><strong>Visit Snowmanyayo [4465060] to leave an optional in-game tip.</strong></a> The Tip author link opens the same profile. Tips are sent manually, unlock no features, and the script never transfers money or items.</p>
+<p><small>Version 1.3.2 &bull; Author: Snowmanyayo [4465060] &bull; MIT licence. Independently developed; not an official Torn product or a claim of staff approval. See <a href="https://www.torn.com/forums.php?p=threads&amp;f=67&amp;t=16037108">Torn's scripting rules</a> and <a href="https://www.torn.com/api.html">API usage terms</a>.</small></p>
