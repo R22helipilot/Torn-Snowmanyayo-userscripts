@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Christmas Town Helper — iPad & PC
 // @namespace    steve.ct.helper.ipad
-// @version      4.0.5
-// @description  Torn Christmas Town map highlights, nearby items, chest and word hints, snow globe guides and local finds. Manual play, no API key.
+// @version      4.0.6
+// @description  Torn Christmas Town map highlights, nearby items, Garland highlights, chest and word hints, snow globe guides and local finds. Manual play, no API key.
 // @author       Snowmanyayo [4465060] (adaptation), Hardy [2131687], zstorm [2268511], St_Evil [295065] (original)
 // @license      MIT
 // @match        https://www.torn.com/christmas_town.php*
@@ -891,9 +891,26 @@ const CT_CSS = `#ctip-root, #ctip-panel { --ctip-bg:#172431;--ctip-card:#213342;
 .ctip-pulse .items-layer .ct-item[data-ctip-highlight]::after, .ctip-pulse .ct-user.npc[data-ctip-highlight]::after { animation:ctip-ring 2s ease-in-out infinite; }
 @keyframes ctip-ring { 50% { box-shadow:0 0 14px 4px var(--ctip-highlight,#ffe779); } }
 .ctip-wreath img[alt='christmas wreath'], .ctip-snowball div[class^='moving-block'] img[alt^='santa'] { opacity:.08 !important; }
-[data-ctip-garland] { outline:3px solid #f7d85c !important;outline-offset:-3px; }
-.ctip-garland-anchor { position:relative; }
-.ctip-garland-badge { position:absolute;top:2px;right:2px;z-index:25;min-width:20px;padding:2px 5px;background:#ffe576;color:#172431;border:1px solid #483c00;border-radius:5px;font:bold 15px/1.2 -apple-system,sans-serif;pointer-events:none; }
+/* Keep the actual controls clickable. The inset outline stays visible if the
+   game's tile artwork covers its background or clips its children. */
+[data-ctip-garland] { outline:3px solid #ffda38 !important;outline-offset:-3px !important; }
+.ctip-garland-anchor { position:relative !important; }
+[data-ctip-garland] > .ctip-garland-badge {
+  position:absolute !important;inset:0 !important;z-index:35 !important;box-sizing:border-box !important;
+  display:flex !important;align-items:flex-start !important;justify-content:flex-end !important;
+  background:rgba(255,210,0,.18) !important;box-shadow:inset 0 0 0 3px #ffdf38,inset 0 0 0 4px #503700 !important;
+  pointer-events:none !important;user-select:none !important;-webkit-user-select:none !important;
+}
+[data-ctip-garland] > .ctip-garland-badge > span {
+  display:grid !important;place-items:center !important;box-sizing:border-box !important;
+  min-width:22px !important;min-height:22px !important;padding:1px 4px !important;
+  border:1px solid #352900 !important;border-radius:0 0 0 7px !important;
+  background:#ffdf38 !important;color:#171b23 !important;text-shadow:none !important;
+  font:800 16px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif !important;pointer-events:none !important;
+}
+#ctip-root .ctip-garland-plan { display:grid;grid-template-columns:repeat(5,25px);gap:2px;margin:5px auto;width:max-content; }
+#ctip-root .ctip-garland-plan > span { display:grid;place-items:center;height:25px;border-radius:4px;background:#354959; }
+#ctip-root .ctip-garland-plan > [data-turns] { background:#ffdf38;color:#171b23;font-weight:800; }
 .ctip-map-frame { pointer-events:none;position:absolute;inset:0;z-index:30;border-style:solid;border-color:#c1d4e8ee;box-sizing:border-box; }
 @media (prefers-reduced-motion:reduce) { .ctip-pulse [data-ctip-highlight]::after { animation:none !important; } }
 @media (max-width:520px) { #ctip-root .ctip-toolbar strong { width:100%; } #ctip-root .ctip-toolbar button { flex:1;padding:8px 10px; } #ctip-root .ctip-nearby { grid-template-columns:1fr; } }
@@ -1128,7 +1145,7 @@ function ctipWordToolsPanel(body,hangman) {
 }
 
 
-const CT_VERSION = '4.0.5';
+const CT_VERSION = '4.0.6';
 const CT_PREFIX = 'ctip:v4:';
 const CT_SETTING_DEFS = [
  ['items','Highlight items','#ffe779'],['gold_chest','Highlight gold chests','#ffe779'],
@@ -1137,7 +1154,7 @@ const CT_SETTING_DEFS = [
  ['highlight_santa','Highlight Santa','#ff884e'],['highlight_npc','Highlight other NPCs','#ff884e'],
  ['wreath','Wreath visual helper'],['snowball_shooter','Snowball visual helper'],['santa_clawz','Santa Claws visual helper'],
  ['word_fixer','Word Fixer suggestions'],['hangman','Hangman suggestions'],['typoGame','Typocalypse word display'],
- ['garland','Garland rotation hints'],['pulse','Animated highlight rings'],['sound','Item alert sound'],
+ ['garland','Garland Assembly highlights'],['pulse','Animated highlight rings'],['sound','Item alert sound'],
  ['expanded','Larger map (experimental)'],['extraMask','Extra mask removal'],['frame','Mask the expanded map edges']
 ];
 const CT_DEFAULTS = Object.fromEntries(CT_SETTING_DEFS.map(([key]) => [key,!['pulse','sound','expanded','extraMask','frame'].includes(key)]));
@@ -1189,7 +1206,7 @@ const ctipState = {
   mapSeq:0,gameSeq:0,seen:new Set(),seenAwards:new Set(),panel:null,root:null,
   observer:null,network:null,refreshTimer:null,resizeTimer:null,started:false,stopped:false,
   audio:null,audioReady:false,lastAlert:0,oldNearby:new Set(),lastDiagnostic:'',
-  garlandController:null,garlandToken:0,garlandHints:null,mapNode:null,mapWorld:null,expandedActive:false,
+  garlandController:null,garlandToken:0,garlandHints:null,garlandDismissed:null,mapNode:null,mapWorld:null,expandedActive:false,
   chestPanelRefresh:null,chestReport:null,chestConflict:false,chestManual:false,chestAdvice:null,
   chestHistory:[],chestCandidates:CTPuzzles.chestCandidates(),suggestion:'159',feedback:[null,null,null],
   boardClue:null,manualWord:'',manualPattern:'',manualMisses:'',wordPanelRefresh:null,
@@ -1313,7 +1330,7 @@ function ctipApplyPrefs() {
   ctipHighlight();
   const gameKey = {gameWordFixer:'word_fixer',gameHangman:'hangman',gameTypocalypse:'typoGame',gameGarlandAssemble:'garland'}[ctipState.game?.type];
   if (gameKey && !ctipState.prefs[gameKey]) ctipStopGame();
-  ctipSyncBoards();ctipRenderGame();ctipResizeMap();ctipUpdateStatus();
+  ctipSyncBoards();ctipMarkGarland();ctipRenderGame();ctipResizeMap();ctipUpdateStatus();
   ctipState.root?.querySelector('[data-action="map"]')?.setAttribute('aria-pressed',String(ctipState.prefs.expanded));
 }
 function ctipRoot() {
@@ -1842,11 +1859,11 @@ function ctipOnData(event) {
   const {request,action,seq} = event;
   const inner = event.data.data;
   const data = inner && typeof inner === 'object' && !Array.isArray(inner) &&
-    (inner.mapData || inner.progress || Array.isArray(inner.positions)) ? {...event.data,...inner} : event.data;
+    (inner.mapData || inner.progress || inner.tails || inner.tiles || inner.grid || Array.isArray(inner.positions)) ? {...event.data,...inner} : event.data;
   ctipRecordPrizes(data,action);
   if (action === 'move' || action === 'initMap') {
     if (seq < ctipState.mapSeq) return;ctipState.mapSeq = seq;
-    if (seq >= ctipState.gameSeq) {ctipState.gameSeq = seq;ctipState.chestReport = null;ctipStopGame();}
+    if (seq >= ctipState.gameSeq) {ctipState.gameSeq = seq;ctipState.chestReport = null;ctipStopGame(true);}
     const map = data.mapData;
     if (map && typeof map === 'object') {
       if (Array.isArray(map.items)) {
@@ -1886,20 +1903,24 @@ function ctipOnData(event) {
   }
   ctipScheduleRefresh();ctipUpdateStatus();
 }
-function ctipStopGame() {
+function ctipStopGame(finished=false) {
+  if (finished && ctipState.game?.garlandRoot) ctipState.garlandDismissed = {root:ctipState.game.garlandRoot,layout:ctipState.game.layout};
   ctipState.garlandController?.abort();ctipState.garlandController = null;ctipState.garlandToken++;
   ctipState.game = null;ctipState.garlandHints = null;ctipClearGarland();ctipRenderGame();
 }
 function ctipHandleGame(data,request,seq) {
   const inferred = typeof data.progress?.word === 'string' ? 'gameWordFixer'
     : Array.isArray(data.progress?.words) ? 'gameHangman' : null;
-  const type = request?.gameType || data.gameType || inferred || ctipState.game?.type;
+  const grid = ctipGarlandReply(data);
+  const reported = request?.gameType || data.gameType;
+  const type = grid || /^gameGarlandAssembl(?:e|y)$/i.test(reported || '') ? 'gameGarlandAssemble'
+    : reported || inferred || ctipState.game?.type;
   if (!type) return;
-  if (data.finished === true || data.mistakes >= 6 || (typeof data.message === 'string' && /^congratulations/i.test(data.message))) {ctipStopGame();return;}
+  if (data.finished === true || data.mistakes >= 6 || (typeof data.message === 'string' && /^congratulations/i.test(data.message))) {ctipStopGame(true);return;}
   const key = {gameWordFixer:'word_fixer',gameHangman:'hangman',gameTypocalypse:'typoGame',gameGarlandAssemble:'garland'}[type];
   if (!key || !ctipState.prefs[key]) {ctipStopGame();return;}
   if (request?.action === 'start' || ctipState.game?.type !== type) {
-    ctipStopGame();ctipState.game = {type,startSeq:seq,title:{gameWordFixer:'Word Fixer',gameHangman:'Hangman',gameTypocalypse:'Typocalypse',gameGarlandAssemble:'Garland Assemble'}[type],text:'Waiting for game data.',history:[],lengths:[],word:'',phrases:[]};
+    ctipStopGame();ctipState.game = {type,startSeq:seq,title:{gameWordFixer:'Word Fixer',gameHangman:'Hangman',gameTypocalypse:'Typocalypse',gameGarlandAssemble:'Garland Assembly'}[type],text:'Waiting for game data.',history:[],lengths:[],word:'',phrases:[]};
   }
   const game = ctipState.game;if (!game) return;
   if (type === 'gameWordFixer') {
@@ -1922,9 +1943,9 @@ function ctipHandleGame(data,request,seq) {
     ctipRefreshWordGame();
   } else if (type === 'gameTypocalypse') ctipReadTyping();
   else if (type === 'gameGarlandAssemble') {
-    const grid = data.tails && data.ends ? data : data.progress?.tails && data.progress?.ends ? data.progress : null;
+    ctipState.garlandDismissed = null;
     if (grid) ctipSolveGarland(grid);
-    else if (request?.action === 'start') game.text = 'The game did not supply the expected grid. Play normally; no rotation hints were added.';
+    else if (request?.action === 'start') game.text = 'Looking for the 5 × 5 Garland board…';
   }
   ctipRenderGame();ctipResizeMap();
 }
@@ -1954,61 +1975,267 @@ function ctipRenderGame() {
   if (signature === ctipState.lastGameRender && box.hidden === !game) return;
   ctipState.lastGameRender = signature;box.hidden = !game;box.replaceChildren();if (!game) return;
   box.append(ctipEl('h4',{},game.title+' helper'+(game === ctipState.boardClue ? ' · Reading board' : '')));
-  if (game.detail) box.append(ctipEl('p',{class:'ctip-muted'},game.detail));
+  if (game.detail && game.type==='gameGarlandAssemble' && game.plan) box.append(ctipGarlandOverview(game));
+  else if (game.detail) box.append(ctipEl('p',{class:'ctip-muted'},game.detail));
   box.append(ctipEl('p',{},game.text || ''));
   if (game.phrases?.length) box.append(ctipEl('div',{},game.phrases.map(phrase => ctipEl('span',{class:'ctip-phrase'},phrase))));
 }
-async function ctipSolveGarland(grid) {
-  ctipState.garlandController?.abort();const controller = new AbortController();ctipState.garlandController = controller;
-  const token = ++ctipState.garlandToken;
-  ctipState.garlandHints = null;ctipClearGarland();ctipState.game.grid = grid;ctipState.game.pausedGarland = false;ctipState.game.detail = '';ctipState.game.text = 'Finding rotations…';ctipRenderGame();
-  try {
-    const solution = await CTPuzzles.solveGarland(grid,{signal:controller.signal,budgetMs:1800});
-    if (controller.signal.aborted || token !== ctipState.garlandToken || !ctipActive() || ctipState.game?.type !== 'gameGarlandAssemble') return;
-    ctipState.garlandHints = solution.clicks.map(hint => ({...hint,remaining:hint.clicks}));
-    ctipState.game.text = solution.clicks.length ? 'Tap each marked tile the number shown, slowly. Hints count your taps; they do not submit moves.' : 'The supplied grid already has a matching arrangement.';
-    ctipState.game.detail = solution.clicks.length ? 'Rotation plan (row, column): '+solution.clicks.map(hint => '('+(hint.row+1)+', '+(hint.col+1)+') × '+hint.clicks).join('; ')+'. Clockwise taps.' : '';
-    ctipMarkGarland();ctipRenderGame();
-  } catch (error) {
-    if (controller.signal.aborted || token !== ctipState.garlandToken) return;
-    if (ctipState.game) {ctipState.game.text = 'No reliable rotation hints: '+error.message;ctipRenderGame();}
-  } finally {if (token === ctipState.garlandToken) ctipState.garlandController = null;}
+// Decode each tile using the sprite orientation. Some replies supply the
+// original connection list even after a piece has been rotated.
+const CT_GARLAND_SIDES = 'trbl';
+const CT_GARLAND_SHAPES = {straight:'lr',angle:'tr',cross:'trbl'};
+function ctipGarlandName(value) {
+  const file = String(value || '').split(/[?#]/)[0].split('/').pop().toLowerCase();
+  return file.match(/(?:^|[-_])(straight|angle|cross|entrance)(?=$|[-_.0-9])/)?.[1] || '';
 }
-function ctipClearGarland() {
-  document.querySelectorAll('[data-ctip-garland]').forEach(tile => tile.removeAttribute('data-ctip-garland'));
-  document.querySelectorAll('.ctip-garland-anchor').forEach(tile => tile.classList.remove('ctip-garland-anchor'));
-  document.querySelectorAll('.ctip-garland-badge').forEach(node => node.remove());
+function ctipGarlandPiece(name,rotation) {
+  const base = CT_GARLAND_SHAPES[name];
+  if (typeof base !== 'string' || !Number.isFinite(rotation) || rotation%90 !== 0) return null;
+  const degrees = ((rotation%360)+360)%360;
+  return {imageName:name,rotation:degrees,connections:Array.from(base,s=>CT_GARLAND_SIDES[(CT_GARLAND_SIDES.indexOf(s)+degrees/90)%4])};
 }
-function ctipMarkGarland() {
-  if (!ctipState.garlandHints || !ctipActive()) return;
-  const rows = document.querySelectorAll('div[class^="ctMiniGameWrapper"] div[class^="fixedSizeBoard"] div[class^="tileRow"]');
-  if (rows.length !== 5) return;
-  for (let row = 0;row < 5;row++) {
-    const tiles = [...rows[row].children].filter(node => [...node.classList].some(cls => cls.startsWith('tile') && !cls.startsWith('tileRow')));
-    if (tiles.length !== 5) continue;
-    for (let col = 0;col < 5;col++) {
-      const tile = tiles[col],hint = ctipState.garlandHints.find(x => x.row === row && x.col === col);
-      const old = tile.querySelector('.ctip-garland-badge');
-      if (hint?.remaining > 0) {
-        if (getComputedStyle(tile).position === 'static') tile.classList.add('ctip-garland-anchor');
-        if (tile.getAttribute('data-ctip-garland') !== row+','+col) tile.setAttribute('data-ctip-garland',row+','+col);
-        if (old) ctipText(old,hint.remaining);
-        else tile.append(ctipEl('span',{class:'ctip-garland-badge','aria-hidden':'true'},hint.remaining));
-      } else {tile.removeAttribute('data-ctip-garland');old?.remove();}
+function ctipGarlandReply(data) {
+  for (const outer of [data,data?.data]) {
+    for (const grid of [outer,outer?.progress,outer?.grid,outer?.board,outer?.progress?.grid,outer?.progress?.board]) {
+      const tiles = grid?.tails ?? grid?.tiles;
+      if (!Array.isArray(tiles) || tiles.length !== 5 || tiles.some(row=>!Array.isArray(row) || row.length!==5) ||
+          !Array.isArray(grid.ends) || grid.ends.length !== 2) continue;
+      let valid = true;
+      const tails = tiles.map(row=>row.map(cell=>{
+        if (cell === null) return null;
+        const name = ctipGarlandName(cell?.imageName);
+        let rotation = cell?.rotation;
+        if (typeof rotation === 'string' && /^-?\d+(?:\.0+)?$/.test(rotation)) rotation = Number(rotation);
+        const part = ctipGarlandPiece(name,rotation);
+        if (!part) valid = false;
+        return part;
+      }));
+      if (valid) return {tails,ends:grid.ends};
     }
   }
+  return null;
+}
+function ctipGarlandKey(grid) {
+  // The solution stays fixed while individual tile orientations change.
+  return JSON.stringify([grid.tails.flat().map(cell=>cell?.imageName || ''),
+    grid.ends.map(end=>[end?.position,end?.side]).sort()]);
+}
+function ctipGarlandTurn(el) {
+  // Use the destination angle on the image during a transition. A matrix
+  // between two quarter turns is deferred until the transition finishes.
+  const inline = el.style || {};
+  let transform = inline.transform || inline.webkitTransform;
+  let rotate = inline.rotate;
+  if (!transform && !rotate) {
+    const css = el.ownerDocument?.defaultView?.getComputedStyle(el);
+    transform = css?.transform;rotate = css?.rotate;
+  }
+  let degrees = 0, known = false;
+  if (rotate && rotate !== 'none') {
+    const raw = rotate.match(/^(?:z\s+)?([+-]?[\d.]+)deg$/i);
+    if (!raw) return null;
+    degrees += Number(raw[1]);known = true;
+  }
+  if (transform && transform !== 'none') {
+    const angle = transform.match(/rotate(?:Z)?\(\s*([+-]?[\d.]+)\s*deg\s*\)/i);
+    const matrix = transform.match(/^matrix(3d)?\(([^)]+)\)$/i);
+    if (angle) {degrees += Number(angle[1]);known = true;}
+    else if (matrix) {
+      const values = matrix[2].split(',').map(Number);
+      if (values.length !== (matrix[1] ? 16 : 6) || !values.every(Number.isFinite) || (!values[0] && !values[1])) return null;
+      degrees += Math.atan2(values[1],values[0])*180/Math.PI;known = true;
+    } else if (/rotate|matrix|var\(/i.test(transform)) return null;
+  }
+  if (!known) return undefined;
+  const quarter = Math.round(degrees/90);
+  if (!Number.isFinite(quarter) || Math.abs(quarter*90-degrees)>0.5) return null;
+  return ((quarter%4)+4)%4;
+}
+function ctipGarlandBoard(doc=document) {
+  const groups = new Map();
+  const visible = el => {
+    if (el.closest('[hidden],#ctip-root,#ctip-panel') || (el.getClientRects && !el.getClientRects().length)) return false;
+    const css = doc.defaultView?.getComputedStyle(el);
+    return !css || (css.display !== 'none' && css.visibility !== 'hidden' && css.opacity !== '0');
+  };
+  for (const row of doc.querySelectorAll('[class*="tileRow"]')) {
+    if (!/(?:^|\s)tileRow(?:$|\s|[-_])/.test(String(row.className)) || !visible(row)) continue;
+    const root = row.closest('[class*="fixedSizeBoard"]') || row.parentElement;
+    if (!root) continue;
+    if (!groups.has(root)) groups.set(root,[]);
+    groups.get(root).push(row);
+  }
+  const boards = [...groups].filter(([,rows])=>rows.length===5);
+  if (boards.length !== 1) return null;
+  const [root,rows] = boards[0],tiles = [];
+  const isCell = n=>/(?:^|\s)tile(?:$|\s|___|[-_])/.test(String(n.className));
+  for (const row of rows) {
+    const children = Array.from(row.children);
+    let cells = children.filter(isCell);
+    if (cells.length !== 5 && children.length === 5 && children.every(n=>isCell(n) ||
+        /(?:^|\s)(?:empty|blank|gap|placeholder)/i.test(String(n.className)))) cells = children;
+    if (cells.length !== 5) cells = Array.from(row.querySelectorAll('[class*="tile"]')).filter(n=>isCell(n) && visible(n));
+    if (cells.length !== 5 || cells.some(n=>!visible(n))) return null;
+    tiles.push(...cells);
+  }
+  const ends = [],pieces = [],turns = [];
+  let moving = false, recognised = 0, explicit = false;
+  for (const [index,tile] of tiles.entries()) {
+    let piece = null;
+    const parentTurn = ctipGarlandTurn(tile);
+    let turn = parentTurn;
+    for (const img of tile.querySelectorAll('img')) {
+      const name = ctipGarlandName(img.currentSrc || img.getAttribute('src') || img.src);
+      if (!name || !visible(img)) continue;
+      const own = ctipGarlandTurn(img);
+      if (own === null || parentTurn === null) {moving = true;continue;}
+      const angle = ((own ?? 0)+(parentTurn ?? 0))%4;
+      if (name === 'entrance') {
+        ends.push({position:[Math.floor(index/5),index%5],side:'ltrb'[angle]});
+      } else {
+        if (piece) return null;
+        explicit ||= own !== undefined || parentTurn !== undefined;
+        turn = angle;piece = ctipGarlandPiece(name,90*angle);recognised++;
+      }
+    }
+    pieces.push(piece);turns.push(turn);
+  }
+  const tails = rows.map((_,r)=>pieces.slice(r*5,r*5+5));
+  const grid = !moving && ends.length===2 && recognised ? {tails,ends} : null;
+  return {root,tiles,turns,grid,moving,explicit,pieces,recognised};
+}
+function ctipGarlandOverview(game) {
+  const plan = ctipEl('div',{class:'ctip-garland-plan',role:'img','aria-label':game.detail});
+  for (let i=0;i<25;i++) {
+    const n = game.plan[i]?.remaining || 0;
+    plan.append(ctipEl('span',{'data-turns':n || null},n || ''));
+  }
+  return plan;
+}
+async function ctipSolveGarland(grid) {
+  ctipState.garlandController?.abort();const controller = new AbortController();ctipState.garlandController = controller;
+  const token = ++ctipState.garlandToken,game = ctipState.game;
+  ctipState.garlandHints = null;ctipClearGarland();
+  game.grid = grid;game.layout = ctipGarlandKey(grid);game.plan = null;game.pausedGarland = false;
+  game.detail = '';game.text = 'Finding rotations…';ctipRenderGame();
+  try {
+    const solution = await CTPuzzles.solveGarland(grid,{signal:controller.signal,budgetMs:1800});
+    if (controller.signal.aborted || token !== ctipState.garlandToken || !ctipActive() || ctipState.game!==game) return;
+    // Keep all playable tiles, even those already aligned. An extra tap on
+    // one of them must bring its marker back.
+    game.plan = solution.grid.tails.flat().map((cell,index)=>{
+      if (!cell) return null;
+      const row = Math.floor(index/5),col = index%5;
+      const period = cell.imageName.includes('cross') ? 1 : cell.imageName.includes('straight') ? 2 : 4;
+      const goal = (cell.rotation/90)%period;
+      const remaining = (goal - grid.tails[row][col].rotation/90%period + period)%period;
+      return {row,col,period,goal,remaining};
+    });
+    ctipMarkGarland();
+  } catch (error) {
+    if (controller.signal.aborted || token !== ctipState.garlandToken) return;
+    if (ctipState.game===game) {game.text = 'No reliable rotation hints. '+error.message;ctipRenderGame();}
+  } finally {if (token === ctipState.garlandToken) ctipState.garlandController = null;}
+}
+function ctipUnmarkGarland(tile) {
+  if (tile.hasAttribute('data-ctip-garland')) tile.removeAttribute('data-ctip-garland');
+  if (tile.classList.contains('ctip-garland-anchor')) tile.classList.remove('ctip-garland-anchor');
+  tile.querySelector('.ctip-garland-badge')?.remove();
+}
+function ctipClearGarland() {
+  document.querySelectorAll('[data-ctip-garland],.ctip-garland-anchor').forEach(ctipUnmarkGarland);
+  document.querySelectorAll('.ctip-garland-badge').forEach(node=>node.remove());
+}
+function ctipPaintGarland(tile,hint) {
+  if (!hint?.remaining) {ctipUnmarkGarland(tile);return;}
+  if (getComputedStyle(tile).position==='static' && !tile.classList.contains('ctip-garland-anchor')) tile.classList.add('ctip-garland-anchor');
+  const key = hint.row+','+hint.col;
+  if (tile.getAttribute('data-ctip-garland') !== key) tile.setAttribute('data-ctip-garland',key);
+  let badge = tile.querySelector('.ctip-garland-badge');
+  if (!badge?.firstElementChild) {
+    badge?.remove();
+    badge = ctipEl('span',{class:'ctip-garland-badge','aria-hidden':'true'},ctipEl('span',{},hint.remaining));
+    tile.append(badge);
+  } else ctipText(badge.firstElementChild,hint.remaining);
+}
+function ctipMarkGarland() {
+  const state = ctipState;
+  if (!state.prefs.garland || !ctipActive() || state.stopped) return;
+  let game = state.game;
+  const board = ctipGarlandBoard();
+  if (game && game.type !== 'gameGarlandAssemble') {
+    // A missed start reply can leave the previous mini-game in memory.
+    if (!board?.grid || !/garland assembl[ey]/i.test(document.querySelector('.status-title')?.textContent || '')) return;
+    ctipStopGame();game = null;
+  }
+  if (!board) state.garlandDismissed = null;
+  if (board && state.garlandDismissed?.root === board.root && !game) {
+    if (!board.grid || state.garlandDismissed.layout === ctipGarlandKey(board.grid)) return;
+    state.garlandDismissed = null;
+  }
+  if (board?.moving) return;
+  if (board?.grid && !game) {
+    game = state.game = {type:'gameGarlandAssemble',title:'Garland Assembly',fromBoard:true};
+    game.garlandRoot = board.root;
+  }
+  if (!game) return;
+  if (board?.grid && ctipGarlandKey(board.grid) !== game.layout) {
+    game.garlandRoot = board.root;game.hasAngles = board.explicit;
+    ctipSolveGarland(board.grid);return;
+  }
+  if (!board && game.garlandRoot) {
+    if (game.fromBoard) {ctipStopGame();return;}
+    ctipClearGarland();game.garlandRoot = null;
+  }
+  if (!game.plan) return;
+  // Never shift hints across gaps or put them on another puzzle. The reply
+  // can provide a fallback plan when we cannot safely align all 25 cells.
+  const matches = board && (!board.recognised || board.pieces.every((piece,i)=>
+    (piece?.imageName || '') === (game.grid.tails[Math.floor(i/5)][i%5]?.imageName || '')));
+  const tiles = matches ? board.tiles : null;
+  if (game.tiles && (!tiles || tiles.some((tile,i)=>tile!==game.tiles[i]))) ctipClearGarland();
+  game.tiles = tiles;
+  if (tiles) {
+    game.garlandRoot = board.root;
+    // A return to 0° can remove the final inline transform entirely.
+    game.hasAngles ||= board.explicit;
+  }
+  game.trackTaps = new Set();
+  if (tiles) tiles.forEach((tile,i)=>{
+    const hint = game.plan[i];
+    if (hint && hint.period > 1) {
+      const turn = board.turns[i];
+      if (Number.isInteger(turn) && (game.hasAngles || game.fromBoard || !board.recognised)) {
+        hint.remaining = (hint.goal-turn%hint.period+hint.period)%hint.period;
+      } else game.trackTaps.add(i);
+    }
+    ctipPaintGarland(tile,hint);
+  });
+  const hints = state.garlandHints = game.plan.filter(tile=>tile?.remaining);
+  const total = hints.reduce((n,tile)=>n+tile.remaining,0);
+  game.text = total ? hints.length+' square'+(hints.length===1?'':'s')+' · '+total+' clockwise tap'+(total===1?'':'s')+' left. '+
+    (tiles ? 'Tap each yellow square the number shown.' : 'Follow the matching positions on this guide.') :
+    'No more turns indicated. Check the garland in Torn.';
+  game.detail = !tiles && total ? hints.map(h=>'Row '+(h.row+1)+', column '+(h.col+1)+', '+h.remaining+' turns').join('. ') : '';
+  if (game.trackTaps.size) game.text += ' Some counts are estimated from taps.';
+  ctipRenderGame();
 }
 function ctipGarlandClick(event) {
-  if (!event.isTrusted || !ctipActive()) return;
-  const tile = event.target instanceof Element ? event.target.closest('[data-ctip-garland]') : null;
-  if (!tile || !ctipState.garlandHints) return;
-  const [row,col] = tile.getAttribute('data-ctip-garland').split(',').map(Number);
-  const hint = ctipState.garlandHints.find(x => x.row === row && x.col === col);
-  if (hint && hint.remaining > 0) {hint.remaining--;ctipScheduleRefresh();}
+  const game = ctipState.game;
+  if (!event.isTrusted || !ctipActive() || !game?.tiles || !game.plan) return;
+  const i = game.tiles.findIndex(tile=>tile.contains(event.target));
+  if (i<0) return;
+  const hint = game.plan[i];
+  // Only use taps as a fallback for layouts with no readable tile angle.
+  if (hint && game.trackTaps.has(i)) hint.remaining = (hint.remaining+hint.period-1)%hint.period;
+  ctipScheduleRefresh();
+}
+function ctipGarlandTransition(event) {
+  if (ctipState.prefs.garland && event.target?.closest?.('[class*="tileRow"]')) ctipScheduleRefresh();
 }
 function ctipIsMiniGame() {
   const title = document.querySelector('.status-title')?.textContent?.toLowerCase() || '';
-  return Boolean(ctipState.game || ctipState.boardClue) || ['christmas wreath','gingerbread men','hangman','present pick','santa claws','santa clawz','snowball shooter','word fixer','garland assemble','spin the wheel','typocalypse','coupon exchange','gift shop','status area','pick your present'].some(name => title.includes(name));
+  return Boolean(ctipState.game || ctipState.boardClue) || ['christmas wreath','gingerbread men','hangman','present pick','santa claws','santa clawz','snowball shooter','word fixer','garland assemble','garland assembly','spin the wheel','typocalypse','coupon exchange','gift shop','status area','pick your present'].some(name => title.includes(name));
 }
 const CT_OVERVIEW = '#ct-wrap .map-overview, .ct-wrap .map-overview';
 const CT_MAP_FACES = [
@@ -2135,7 +2362,8 @@ function ctipMutations(records) {
   if (ctipState.started && !ctipState.stopped && ctipState.root && !ctipState.root.isConnected) {ctipScheduleRefresh();return;}
   for (const record of records) {
     const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-    if (record.attributeName === 'style' && !node?.matches('.items-layer .ct-item')) continue;
+    if (record.attributeName === 'style' && !node?.matches('.items-layer .ct-item') &&
+        !(ctipState.prefs.garland && node?.closest('[class*="tileRow"],[class*="fixedSizeBoard"]'))) continue;
     if (node?.closest('#ctip-root, #ctip-panel, .ctip-garland-badge, #ctip-style, #ctip-map-style')) continue;
     const nodes = [...record.addedNodes,...record.removedNodes];
     if (nodes.length && nodes.every(n => n.nodeType === 1 && (n.matches?.('#ctip-root,#ctip-panel,.ctip-garland-badge,.ctip-map-frame,#ctip-map-style') || n.closest?.('#ctip-root,#ctip-panel')))) continue;
@@ -2164,6 +2392,8 @@ function ctipStartDOM() {
   ctipState.observer = new MutationObserver(ctipMutations);
   ctipState.observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','fill','class','style','hidden','data-x','data-y','data-grid-x','data-grid-y','disabled','aria-disabled','aria-pressed']});
   document.addEventListener('click',ctipGarlandClick,true);
+  document.addEventListener('transitionend',ctipGarlandTransition,true);
+  document.addEventListener('animationend',ctipGarlandTransition,true);
   document.addEventListener('visibilitychange',ctipVisibility);window.addEventListener('focus',ctipVisibility);window.addEventListener('blur',ctipVisibility);
   window.addEventListener('resize',ctipResize);window.addEventListener('orientationchange',ctipResize);
   window.visualViewport?.addEventListener('resize',ctipResize);window.visualViewport?.addEventListener('scroll',ctipClampPanel);
@@ -2178,6 +2408,8 @@ function ctipStop() {
   for (const id of ['ctip-style','ctip-map-style']) document.getElementById(id)?.remove();
   document.querySelectorAll('[data-ctip-highlight]').forEach(node => {node.removeAttribute('data-ctip-highlight');node.style.removeProperty('--ctip-highlight');});
   for (const cls of ['ctip-pulse','ctip-wreath','ctip-snowball','ctip-claws']) document.documentElement.classList.remove(cls);
+  document.removeEventListener('transitionend',ctipGarlandTransition,true);
+  document.removeEventListener('animationend',ctipGarlandTransition,true);
   document.removeEventListener('click',ctipGarlandClick,true);document.removeEventListener('visibilitychange',ctipVisibility);document.removeEventListener('keydown',ctipKeydown);
   window.removeEventListener('focus',ctipVisibility);window.removeEventListener('blur',ctipVisibility);window.removeEventListener('resize',ctipResize);window.removeEventListener('orientationchange',ctipResize);window.removeEventListener('hashchange',ctipScheduleRefresh);
   window.visualViewport?.removeEventListener('resize',ctipResize);window.visualViewport?.removeEventListener('scroll',ctipClampPanel);

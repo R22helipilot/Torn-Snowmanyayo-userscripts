@@ -18,6 +18,7 @@ A player-run helper for [Torn Christmas Town](https://www.torn.com/christmas_tow
 | --- | --- |
 | Nearby lists | Gifts and keys appear beside a separate chest list. The helper can read the map icons when replies are missing. The ≈ symbol marks a position inferred from a classic 30-pixel grid. A name alone means the position is unavailable. |
 | Chest | Enter the digits in Torn. Check the helper’s recorded colours afterwards. If a result is missing, fill it in and tap **Check result**. **Undo** lets you correct a row. **New chest** clears the chest history. |
+| Garland Assembly | Tap the yellow squares on Torn’s own board. The number shows how many clockwise taps remain. |
 | Hangman | Enter a length, a phrase such as `4 3`, or a pattern such as `-ELL-` plus any missed letters. The suggestions use the local dictionary. |
 | Word Fixer | Type scrambled letters. For example, `FLE` matches `ELF`. Both word panels have a Read game button which clears your manual input. |
 | Guides | Open a snow globe walkthrough or follow a map link. Guide destinations can change. |
@@ -25,7 +26,18 @@ A player-run helper for [Torn Christmas Town](https://www.torn.com/christmas_tow
 | Settings | Change colours, enable the optional item alert, edit the dictionary, export a backup or see local diagnostics. Test sound first on iPad. |
 | Larger map | Experimental. If shading overlaps the map try Extra mask removal. Turn off Larger map if the controls move out of alignment. |
 
-The script also offers Garland hints, a Typocalypse word list and optional visual adjustments for Wreath, Snowball Shooter and Santa Claws. Some helpers need a recognised game reply. Game layouts can change.
+The script also offers a Typocalypse word list and optional visual adjustments for Wreath, Snowball Shooter and Santa Claws. Some helpers need a recognised game reply. Game layouts can change.
+
+## Garland Assembly
+
+Start the game as usual. **Settings → Garland Assembly highlights** is enabled by default. If you turned the previous Garland hints off, turn this setting back on.
+
+- **Yellow square with 1, 2 or 3** means that many clockwise taps are needed. The original tile stays visible and tappable.
+- **No yellow** means leave that square alone once the helper has found a solution. A highlight clears at the right angle and can reappear if you turn the tile too far.
+- The helper can read the visible pieces and end markers on supported 5 × 5 boards, even when it misses the game reply. When it has a valid reply but cannot match the board layout, it shows a small 5 × 5 guide above the game. Follow its numbered positions on the actual board.
+- Where the rotation is unavailable but the square can be identified, the helper estimates the remaining turns from taps and labels the estimate. If the layout is unsupported or the puzzle cannot be solved reliably, continue manually.
+
+You rotate the pieces and finish the game yourself. No moves are sent by the helper.
 
 ## Combination chests
 
@@ -46,6 +58,8 @@ The script runs only on the www.torn.com Christmas Town page. It uses `unsafeWin
 If automatic hints fail, open Settings and check the map and game reply counts. Try entering the letters in the toolbar. Include the version, device and browser in a report and redact personal information. Never attach a storage export to a public issue.
 
 ## Release history
+
+**4.0.6** adds yellow, numbered Garland Assembly squares, a visible-board reader and a fallback guide. The countdown follows the displayed rotation on supported boards. Tested with simulated game boards and replies. A signed-in Torn session on Teak or Edge has not been tested.
 
 **4.0.5** separates possible chest answers from clue-only tests, detects missing turns on supported layouts and records validated game replies. Manual mode and Undo remain available. Tested with simulated replies, a visible-board fixture and all 504 model codes. Live Teak and Edge sessions remain unverified.
 
