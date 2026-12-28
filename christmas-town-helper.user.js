@@ -1,0 +1,1988 @@
+// ==UserScript==
+// @name         Christmas Town Helper — iPad & PC
+// @namespace    steve.ct.helper.ipad
+// @version      4.0.4
+// @description  Torn Christmas Town map highlights, nearby items, chest and word hints, snow globe guides and local finds. Manual play, no API key.
+// @author       Snowmanyayo [4465060] (adaptation), Hardy [2131687], zstorm [2268511], St_Evil [295065] (original)
+// @license      MIT
+// @match        https://www.torn.com/christmas_town.php*
+// @run-at       document-start
+// @grant        unsafeWindow
+// @inject-into  page
+// @sandbox      raw
+// @noframes
+// @updateURL    https://raw.githubusercontent.com/R22helipilot/Torn-Snowmanyayo-userscripts/main/christmas-town-helper.user.js
+// @downloadURL  https://raw.githubusercontent.com/R22helipilot/Torn-Snowmanyayo-userscripts/main/christmas-town-helper.user.js
+// ==/UserScript==
+
+/*
+   Independent adaptation of Christmas Town Helper + v3.1.9.
+   Retains its word list, guide references and visual-helper sprite prefixes.
+   Adds touch panels, local storage, passive observation of game replies,
+   map icon fallback, manual word tools and bounded puzzle searches.
+   Users play manually. No API key, external code or telemetry.
+   GitHub installs update from the maintained main branch. Greasy Fork
+   supplies its own update metadata for installations made there.
+
+MIT License
+
+Original Christmas Town Helper + v3.1.9
+Hardy [2131687], zstorm [2268511], St_Evil [295065]
+https://greasyfork.org/en/scripts/559603-christmas-town-helper
+
+Christmas Town Helper — iPad & PC
+Copyright (c) 2026 Snowmanyayo [4465060] (adaptation)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+*/
+(function () {
+    'use strict';
+    if (window.top !== window.self || location.hostname !== 'www.torn.com' || location.pathname !== '/christmas_town.php') return;
+    if (window.__CT_HELPER_IPAD_V4__) return;
+
+
+
+/* Pure, local puzzle assistance. No page access, network requests or game actions. */
+const CTPuzzles = (() => {
+    'use strict';
+
+    const COLOURS = ['red', 'orange', 'green'];
+    const ALL_CODES = [];
+    for (let a = 1; a <= 9; a += 1) {
+        for (let b = 1; b <= 9; b += 1) {
+            for (let c = 1; c <= 9; c += 1) {
+                if (a !== b && a !== c && b !== c) ALL_CODES.push(`${a}${b}${c}`);
+            }
+        }
+    }
+    const CODE_INDEX = new Map(ALL_CODES.map((code, index) => [code, index]));
+    let feedbackTable = null;
+    const recommendationCache = new Map();
+
+    function codeValue(value, label = 'Code') {
+        const text = String(value);
+        if (!/^[1-9]{3}$/.test(text) || new Set(text).size !== 3) {
+            throw new Error(`${label} must contain three different digits from 1 to 9.`);
+        }
+        return text;
+    }
+
+    function feedbackValue(value) {
+        if (!Array.isArray(value) || value.length !== 3 || value.some(colour => !COLOURS.includes(colour))) {
+            throw new Error('Choose a red, orange or green result for each of the three digits.');
+        }
+        return value;
+    }
+
+    function feedbackNumber(secret, guess) {
+        let value = 0;
+        for (let i = 0; i < 3; i += 1) {
+            value = value * 3 + (secret[i] === guess[i] ? 2 : secret.includes(guess[i]) ? 1 : 0);
+        }
+        return value;
+    }
+
+    function chestCandidates() {
+        return ALL_CODES.slice();
+    }
+
+    function chestFeedback(secret, guess) {
+        secret = codeValue(secret, 'Secret');
+        guess = codeValue(guess, 'Guess');
+        return Array.from(guess, (digit, index) => secret[index] === digit ? 'green' : secret.includes(digit) ? 'orange' : 'red');
+    }
+
+    function filterChest(candidates, guess, feedback) {
+        guess = codeValue(guess, 'Guess');
+        feedback = feedbackValue(feedback);
+        if (!Array.isArray(candidates)) throw new Error('The remaining chest codes must be a list.');
+        const expected = feedback.reduce((number, colour) => number * 3 + COLOURS.indexOf(colour), 0);
+        return Array.from(new Set(candidates.map(candidate => codeValue(candidate))))
+            .filter(candidate => feedbackNumber(candidate, guess) === expected);
+    }
+
+    function getFeedbackTable() {
+        if (feedbackTable) return feedbackTable;
+        const size = ALL_CODES.length;
+        feedbackTable = new Uint8Array(size * size);
+        for (let guess = 0; guess < size; guess += 1) {
+            for (let secret = 0; secret < size; secret += 1) {
+                feedbackTable[guess * size + secret] = feedbackNumber(ALL_CODES[secret], ALL_CODES[guess]);
+            }
+        }
+        return feedbackTable;
+    }
+
+    function suggestChest(candidates, history = [], options = {}) {
+        if (!Array.isArray(candidates) || !Array.isArray(history)) throw new Error('Chest candidates and history must be lists.');
+        const { maxAttempts = 4 } = options;
+        if (!Number.isInteger(maxAttempts) || maxAttempts < 1) throw new Error('The chest attempt limit must be a positive whole number.');
+        const unique = Array.from(new Set(candidates.map(candidate => codeValue(candidate)))).sort();
+        const attemptsLeft = maxAttempts - history.length;
+        if (unique.length === 0 || attemptsLeft <= 0) return null;
+        const used = new Set(history.map(entry => codeValue(typeof entry === 'string' ? entry : entry && entry.guess, 'Previous guess')));
+        if (unique.length === ALL_CODES.length && used.size === 0) return '159';
+        if (unique.length === 1 || attemptsLeft === 1) return unique.find(code => !used.has(code)) || null;
+        if (maxAttempts === 4 && history.length === 1 && unique.length > 2) {
+            const firstGuess = Array.from(used)[0];
+            const result = feedbackNumber(unique[0], firstGuess);
+            const completeBranch = ALL_CODES.filter(code => feedbackNumber(code, firstGuess) === result);
+            if (completeBranch.length === unique.length && completeBranch.every((code, index) => code === unique[index])) {
+                // Exact finite-game lookahead was checked offline over all 504
+                // secrets. For a standard first-result branch, testing three new
+                // digits now maximises fourth-attempt coverage with this model.
+                // The subsequent two-turn policy below adapts to both results.
+                return '123456789'.split('').filter(digit => !firstGuess.includes(digit)).slice(0, 3).join('');
+            }
+        }
+        const cacheKey = `${attemptsLeft}|${unique.join(',')}|${Array.from(used).sort().join(',')}`;
+        if (recommendationCache.has(cacheKey)) return recommendationCache.get(cacheKey);
+        const table = getFeedbackTable();
+        const remaining = unique.map(code => CODE_INDEX.get(code));
+        const remainingSet = new Set(unique);
+        let best = null;
+        let bestWorst = Infinity;
+        let bestSquares = Infinity;
+        let bestIsCandidate = false;
+        let bestOutcomes = -1;
+        for (let index = 0; index < ALL_CODES.length; index += 1) {
+            const guess = ALL_CODES[index];
+            if (used.has(guess)) continue;
+            const buckets = new Uint16Array(27);
+            let worst = 0;
+            for (const secret of remaining) {
+                const count = ++buckets[table[index * ALL_CODES.length + secret]];
+                if (count > worst) worst = count;
+            }
+            let squares = 0;
+            let outcomes = 0;
+            for (const count of buckets) {
+                squares += count * count;
+                if (count) outcomes += 1;
+            }
+            const isCandidate = remainingSet.has(guess);
+            // With two attempts left, each distinct response permits one final
+            // candidate to be tried. This maximises coverage of equally weighted
+            // remaining codes, rather than spending the last turn gathering clues.
+            const betterCoverage = attemptsLeft === 2 && outcomes > bestOutcomes;
+            const equalCoverage = attemptsLeft !== 2 || outcomes === bestOutcomes;
+            if (betterCoverage || (equalCoverage && (worst < bestWorst ||
+                (worst === bestWorst && squares < bestSquares) ||
+                (worst === bestWorst && squares === bestSquares && isCandidate && !bestIsCandidate)))) {
+                best = guess;
+                bestWorst = worst;
+                bestSquares = squares;
+                bestIsCandidate = isCandidate;
+                bestOutcomes = outcomes;
+            }
+        }
+        // A contradictory external history must not make the local helper loop.
+        if (!best) return null;
+        if (recommendationCache.size >= 512) recommendationCache.clear();
+        recommendationCache.set(cacheKey, best);
+        return best;
+    }
+
+    function normaliseWord(word) {
+        if (typeof word !== 'string') throw new Error('Words must be text.');
+        return word.trim().replace(/\s+/g, ' ').toUpperCase();
+    }
+
+    function wordsFrom(wordList) {
+        if (!Array.isArray(wordList)) throw new Error('The word list is unavailable.');
+        return Array.from(new Set(wordList.map(normaliseWord).filter(Boolean)));
+    }
+
+    function matchAnagrams(text, wordList) {
+        const signature = word => Array.from(normaliseWord(word).replace(/\s/g, '')).sort().join('');
+        const target = signature(text);
+        if (!target) return [];
+        return wordsFrom(wordList).filter(word => signature(word) === target);
+    }
+
+    function hangmanCandidates(wordList, lengths, history = []) {
+        if (!Array.isArray(lengths) || lengths.length === 0 ||
+            lengths.some(length => !Number.isInteger(length) || length < 1 || length > 100)) {
+            throw new Error('Hangman word lengths must be positive whole numbers.');
+        }
+        if (!Array.isArray(history)) throw new Error('Hangman guesses must be a list.');
+        const totalLength = lengths.reduce((total, length) => total + length, 0) + lengths.length - 1;
+        const checkedHistory = history.map(entry => {
+            if (!entry || typeof entry.letter !== 'string' || !/^[a-z]$/i.test(entry.letter) || !Array.isArray(entry.positions)) {
+                throw new Error('Each Hangman result needs one letter and its revealed positions.');
+            }
+            const positions = entry.positions;
+            if (new Set(positions).size !== positions.length || positions.some(position => !Number.isInteger(position) || position < 0 || position >= totalLength)) {
+                throw new Error('Hangman returned an unexpected letter position.');
+            }
+            return { letter: entry.letter.toUpperCase(), positions: new Set(positions) };
+        });
+        return wordsFrom(wordList).filter(word => {
+            const parts = word.split(' ');
+            if (parts.length !== lengths.length || parts.some((part, index) => part.length !== lengths[index])) return false;
+            return checkedHistory.every(({ letter, positions }) => {
+                for (let index = 0; index < word.length; index += 1) {
+                    if ((word[index] === letter) !== positions.has(index)) return false;
+                }
+                return true;
+            });
+        });
+    }
+
+    function suggestLetters(candidates, usedLetters = []) {
+        const words = wordsFrom(candidates);
+        const used = new Set(Array.from(usedLetters, letter => String(letter).toUpperCase()));
+        const counts = new Map();
+        for (const word of words) {
+            for (const letter of new Set(word)) {
+                if (/^[A-Z]$/.test(letter) && !used.has(letter)) counts.set(letter, (counts.get(letter) || 0) + 1);
+            }
+        }
+        return Array.from(counts, ([letter, count]) => ({ letter, count, total: words.length, fraction: count / words.length }))
+            .sort((a, b) => b.count - a.count || a.letter.localeCompare(b.letter));
+    }
+
+    const DIRECTIONS = ['t', 'r', 'b', 'l'];
+    const DR = [-1, 0, 1, 0];
+    const DC = [0, 1, 0, -1];
+    const now = () => typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+
+    function puzzleError(message, code, name = 'Error') {
+        const error = new Error(message);
+        error.code = code;
+        error.name = name;
+        return error;
+    }
+
+    function checkGarland(grid) {
+        const invalid = message => { throw puzzleError(`Garland data: ${message}`, 'INVALID_GRID'); };
+        if (!grid || typeof grid !== 'object' || !Array.isArray(grid.tails) || grid.tails.length !== 5 ||
+            grid.tails.some(row => !Array.isArray(row) || row.length !== 5)) invalid('expected a 5 × 5 board.');
+        if (!Array.isArray(grid.ends) || grid.ends.length !== 2) invalid('expected exactly two ends.');
+        const cells = [];
+        const indexAt = Array(25).fill(-1);
+        for (let row = 0; row < 5; row += 1) {
+            for (let col = 0; col < 5; col += 1) {
+                const cell = grid.tails[row][col];
+                if (cell === null) continue;
+                if (!cell || typeof cell !== 'object' || typeof cell.imageName !== 'string') invalid(`tile ${row + 1}, ${col + 1} has no recognised image name.`);
+                const name = cell.imageName.toLowerCase();
+                const shape = name.includes('cross') ? 'cross' : name.includes('straight') ? 'straight' : name.includes('angle') ? 'angle' : null;
+                if (!shape) invalid(`tile ${row + 1}, ${col + 1} uses an unknown shape.`);
+                if (typeof cell.rotation !== 'number' || !Number.isFinite(cell.rotation) || cell.rotation % 90 !== 0) invalid(`tile ${row + 1}, ${col + 1} has an unsupported rotation.`);
+                if (!Array.isArray(cell.connections) || new Set(cell.connections).size !== cell.connections.length || cell.connections.some(direction => !DIRECTIONS.includes(direction))) {
+                    invalid(`tile ${row + 1}, ${col + 1} has invalid connections.`);
+                }
+                const mask = cell.connections.reduce((value, direction) => value | (1 << DIRECTIONS.indexOf(direction)), 0);
+                if ((shape === 'cross' && mask !== 15) ||
+                    (shape === 'straight' && ![5, 10].includes(mask)) ||
+                    (shape === 'angle' && ![3, 6, 12, 9].includes(mask))) {
+                    invalid(`tile ${row + 1}, ${col + 1} has connections that do not match its shape.`);
+                }
+                const rotation = ((cell.rotation % 360) + 360) % 360;
+                const id = cells.length;
+                indexAt[row * 5 + col] = id;
+                cells.push({ row, col, shape, mask, rotation, endMask: 0, neighbours: [] });
+            }
+        }
+        if (!cells.length) invalid('the board contains no tiles.');
+        for (const cell of cells) {
+            for (let direction = 0; direction < 4; direction += 1) {
+                const r = cell.row + DR[direction];
+                const c = cell.col + DC[direction];
+                cell.neighbours.push(r >= 0 && r < 5 && c >= 0 && c < 5 ? indexAt[r * 5 + c] : -1);
+            }
+        }
+        const endIds = [];
+        for (const end of grid.ends) {
+            if (!end || !Array.isArray(end.position) || end.position.length !== 2 ||
+                end.position.some(value => !Number.isInteger(value) || value < 0 || value > 4) || !DIRECTIONS.includes(end.side)) {
+                invalid('an end has an invalid position or side.');
+            }
+            const [row, col] = end.position;
+            const id = indexAt[row * 5 + col];
+            if (id < 0) invalid('an end points to an empty tile.');
+            const direction = DIRECTIONS.indexOf(end.side);
+            const bit = 1 << direction;
+            if ((cells[id].endMask & bit) !== 0) invalid('the two ends are identical.');
+            if (cells[id].neighbours[direction] >= 0) invalid('an end points into another tile rather than outside the board or into a gap.');
+            cells[id].endMask |= bit;
+            endIds.push(id);
+        }
+        return { cells, endIds };
+    }
+
+    async function solveGarland(grid, options = {}) {
+        const started = now();
+        const { signal, budgetMs = 1800, yieldEveryMs = 8 } = options;
+        if (!Number.isFinite(budgetMs) || budgetMs <= 0 || !Number.isFinite(yieldEveryMs) || yieldEveryMs <= 0) {
+            throw puzzleError('Garland time limits must be positive numbers.', 'INVALID_OPTIONS');
+        }
+        let lastYield = started;
+        let nodes = 0;
+        const checkStop = () => {
+            if (signal && signal.aborted) throw puzzleError('Garland solving was cancelled.', 'ABORTED', 'AbortError');
+            if (now() - started >= budgetMs) throw puzzleError('Garland solving reached its time limit. Try again or play this board manually.', 'TIME_LIMIT', 'TimeoutError');
+        };
+        checkStop();
+        const { cells, endIds } = checkGarland(grid);
+        const domains = cells.map(cell => {
+            const choices = [];
+            const masks = new Set();
+            let mask = cell.mask;
+            for (let clicks = 0; clicks < 4; clicks += 1) {
+                if (!masks.has(mask)) {
+                    masks.add(mask);
+                    let valid = true;
+                    for (let direction = 0; direction < 4; direction += 1) {
+                        if (cell.neighbours[direction] < 0 && Boolean(mask & (1 << direction)) !== Boolean(cell.endMask & (1 << direction))) valid = false;
+                    }
+                    if (valid) choices.push({ mask, clicks, rotation: (cell.rotation + clicks * 90) % 360 });
+                }
+                mask = ((mask << 1) & 15) | (mask >> 3);
+            }
+            return choices;
+        });
+
+        function propagate(current) {
+            let changed = true;
+            while (changed) {
+                changed = false;
+                for (let id = 0; id < cells.length; id += 1) {
+                    if (!current[id].length) return false;
+                    for (let direction = 0; direction < 4; direction += 1) {
+                        const other = cells[id].neighbours[direction];
+                        if (other < 0) continue;
+                        const bit = 1 << direction;
+                        const opposite = 1 << ((direction + 2) % 4);
+                        const allowed = current[id].filter(choice => current[other].some(neighbour => Boolean(choice.mask & bit) === Boolean(neighbour.mask & opposite)));
+                        if (!allowed.length) return false;
+                        if (allowed.length !== current[id].length) {
+                            current[id] = allowed;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            // Even a partial board must still be capable of joining every tile.
+            const reached = new Set([endIds[0]]);
+            const pending = [endIds[0]];
+            while (pending.length) {
+                const id = pending.pop();
+                for (let direction = 0; direction < 4; direction += 1) {
+                    const other = cells[id].neighbours[direction];
+                    if (other < 0 || reached.has(other)) continue;
+                    const bit = 1 << direction;
+                    const opposite = 1 << ((direction + 2) % 4);
+                    if (current[id].some(choice => choice.mask & bit) && current[other].some(choice => choice.mask & opposite)) {
+                        reached.add(other);
+                        pending.push(other);
+                    }
+                }
+            }
+            return reached.size === cells.length;
+        }
+
+        async function search(current) {
+            nodes += 1;
+            checkStop();
+            if (now() - lastYield >= yieldEveryMs) {
+                await new Promise(resolve => setTimeout(resolve, 0));
+                lastYield = now();
+                checkStop();
+            }
+            if (!propagate(current)) return null;
+            let chosen = -1;
+            let smallest = Infinity;
+            let strongest = -1;
+            for (let id = 0; id < current.length; id += 1) {
+                const count = current[id].length;
+                if (count <= 1) continue;
+                const degree = cells[id].neighbours.filter(other => other >= 0 && current[other].length > 1).length;
+                if (count < smallest || (count === smallest && degree > strongest)) {
+                    chosen = id;
+                    smallest = count;
+                    strongest = degree;
+                }
+            }
+            if (chosen < 0) return current;
+            for (const choice of current[chosen]) {
+                const next = current.map(domain => domain.slice());
+                next[chosen] = [choice];
+                const found = await search(next);
+                if (found) return found;
+            }
+            return null;
+        }
+
+        const solved = await search(domains);
+        checkStop();
+        if (!solved) throw puzzleError('No Garland solution found with matching connections and all tiles joined to both ends.', 'NO_SOLUTION');
+        const solutionGrid = {
+            ...grid,
+            ends: grid.ends.map(end => ({ ...end, position: end.position.slice() })),
+            tails: grid.tails.map(row => row.map(cell => cell === null ? null : { ...cell, connections: cell.connections.slice() }))
+        };
+        const clicks = [];
+        cells.forEach((cell, id) => {
+            const choice = solved[id][0];
+            const result = solutionGrid.tails[cell.row][cell.col];
+            result.rotation = choice.rotation;
+            result.connections = DIRECTIONS.filter((direction, index) => choice.mask & (1 << index));
+            if (choice.clicks) clicks.push({ row: cell.row, col: cell.col, clicks: choice.clicks });
+        });
+        return { grid: solutionGrid, clicks, nodes, elapsedMs: Math.round((now() - started) * 10) / 10 };
+    }
+
+    return Object.freeze({
+        chestCandidates, chestFeedback, filterChest, suggestChest,
+        matchAnagrams, hangmanCandidates, suggestLetters, solveGarland
+    });
+})();
+
+
+/* Passive observation only: this module never starts a network request. */
+const CTNetwork = (() => {
+  'use strict';
+
+  const ACTIONS = new Set(['move', 'initMap', 'miniGameAction', 'openChest']);
+  const REQUEST_LIMIT = 65536;
+  const RESPONSE_LIMIT = 2097152;
+
+  function attach(options = {}) {
+    let scope = window;
+    // Use the page's own transports when a userscript manager supplies a
+    // separate wrapper window. A missing bridge must not stop the visual UI.
+    try {
+      if (typeof unsafeWindow !== 'undefined' && unsafeWindow &&
+          unsafeWindow.location.origin === window.location.origin &&
+          typeof unsafeWindow.fetch === 'function') scope = unsafeWindow;
+    } catch (_) { /* Use the current window. */ }
+    const onData = typeof options.onData === 'function' ? options.onData : () => {};
+    const onDiagnostic = typeof options.onDiagnostic === 'function' ? options.onDiagnostic : () => {};
+    const isActive = typeof options.isActive === 'function' ? options.isActive : () => (
+      document.visibilityState === 'visible' && document.hasFocus()
+    );
+    const stats = {
+      fetchInstalled: false, xhrInstalled: false, observed: 0, skipped: 0,
+      errors: 0, lastTransport: null, lastSeenAt: 0, mapReplies:0, gameReplies:0,
+      pageBridge:scope !== window
+    };
+    let sequence = 0;
+    let stopped = false;
+    let fetchDepth = 0;
+    const reported = new Set();
+    const xhrInfo = new WeakMap();
+    const xhrListeners = new WeakMap();
+    const pendingXHR = new Set();
+    const oldFetch = scope.fetch;
+    const xhrPrototype = scope.XMLHttpRequest && scope.XMLHttpRequest.prototype;
+    const oldOpen = xhrPrototype && xhrPrototype.open;
+    const oldSend = xhrPrototype && xhrPrototype.send;
+
+    function diagnostic(code, message) {
+      stats.errors += 1;
+      if (reported.has(code)) return;
+      reported.add(code);
+      try { onDiagnostic({ code, message }); } catch (_) { /* Never affect the game. */ }
+    }
+
+    function active() {
+      if (stopped) return false;
+      try { return Boolean(isActive()); } catch (_) { return false; }
+    }
+
+    function actionFor(input) {
+      try {
+        const raw = typeof input === 'string' ? input : (input && (input.url || input.href));
+        if (typeof raw !== 'string') return null;
+        const url = new URL(raw, scope.location.href);
+        if (url.origin !== scope.location.origin || url.pathname !== '/christmas_town.php') return null;
+        const action = url.searchParams.get('q');
+        return ACTIONS.has(action) ? action : null;
+      } catch (_) { return null; }
+    }
+
+    function jsonObject(text) {
+      if (typeof text !== 'string' || text.length > REQUEST_LIMIT) return null;
+      try {
+        const result = JSON.parse(text);
+        return result && typeof result === 'object' && !Array.isArray(result) ? result : null;
+      } catch (_) { return null; }
+    }
+
+    function parseBodyText(text) {
+      if (typeof text !== 'string' || !text || text.length > REQUEST_LIMIT) return null;
+      const direct = jsonObject(text);
+      if (direct) return direct;
+      if (!text.includes('=') || /^\s*[\[{]/.test(text)) return null;
+      const params = new URLSearchParams(text);
+      const result = Object.create(null);
+      let count = 0;
+      for (const [key, value] of params) {
+        if (++count > 128 || key.length > 256) return null;
+        // Some clients place their JSON result inside a form field.
+        result[key] = jsonObject(value) || value;
+      }
+      return result;
+    }
+
+    async function limitedText(source, limit) {
+      if (!source) return null;
+      // Streaming limits also cover responses without a Content-Length header.
+      if (source.body && typeof source.body.getReader === 'function') {
+        const reader = source.body.getReader();
+        const decoder = new TextDecoder();
+        let size = 0;
+        let text = '';
+        try {
+          while (true) {
+            const result = await reader.read();
+            if (result.done) break;
+            size += result.value.byteLength;
+            if (size > limit) {
+              // Do not await cancellation of one side of a tee: the original
+              // response belongs to the game and may still be reading.
+              try { Promise.resolve(reader.cancel()).catch(() => {}); } catch (_) {}
+              return null;
+            }
+            text += decoder.decode(result.value, { stream: true });
+          }
+          return text + decoder.decode();
+        } finally {
+          try { reader.releaseLock(); } catch (_) {}
+        }
+      }
+      if (typeof source.text !== 'function') return null;
+      const text = await source.text();
+      return typeof text === 'string' && text.length <= limit ? text : null;
+    }
+
+    function requestBody(input, init, action) {
+      if (action !== 'miniGameAction') return Promise.resolve(null);
+      try {
+        const body = init && init.body;
+        if (typeof body === 'string') return Promise.resolve(parseBodyText(body));
+        if (body && Object.prototype.toString.call(body) === '[object URLSearchParams]') {
+          return Promise.resolve(parseBodyText(body.toString()));
+        }
+        if (body && Object.prototype.toString.call(body) === '[object FormData]') {
+          const result = Object.create(null);
+          let size = 0;
+          let count = 0;
+          for (const [key, value] of body.entries()) {
+            if (typeof value !== 'string' || ++count > 128) return Promise.resolve(null);
+            size += key.length + value.length;
+            if (size > REQUEST_LIMIT || key.length > 256) return Promise.resolve(null);
+            result[key] = jsonObject(value) || value;
+          }
+          return Promise.resolve(result);
+        }
+        if (body && typeof body.text === 'function' && typeof body.size === 'number') {
+          if (body.size > REQUEST_LIMIT) return Promise.resolve(null);
+          return Promise.resolve(body.text()).then(parseBodyText).catch(() => null);
+        }
+        if (body != null) return Promise.resolve(null);
+        if (input && typeof input.clone === 'function' && !input.bodyUsed) {
+          // Clone synchronously, before fetch can consume a Request's body.
+          const copy = input.clone();
+          return limitedText(copy, REQUEST_LIMIT).then(parseBodyText).catch(() => null);
+        }
+      } catch (_) { /* Bodies are optional; the game request still proceeds. */ }
+      return Promise.resolve(null);
+    }
+
+    function dispatch(context, request, data) {
+      if (!context.wasActive || !active()) { stats.skipped += 1; return; }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) { stats.skipped += 1; return; }
+      const completedAt = Date.now();
+      stats.observed += 1;
+      if (context.action === 'move' || context.action === 'initMap') stats.mapReplies++;
+      if (context.action === 'miniGameAction') stats.gameReplies++;
+      stats.lastTransport = context.transport;
+      stats.lastSeenAt = completedAt;
+      try {
+        onData({
+          action: context.action, request, data, transport: context.transport,
+          seq: context.seq, startedAt: context.startedAt, completedAt
+        });
+      } catch (_) {
+        diagnostic('consumer-error', 'The helper could not process a game response.');
+      }
+    }
+
+    function makeContext(action, transport) {
+      return { action, transport, seq: ++sequence, startedAt: Date.now(), wasActive: active() };
+    }
+
+    function observeResponse(response, context, bodyPromise) {
+      if (!context.wasActive || !active()) { stats.skipped += 1; return; }
+      try {
+        if (!response || typeof response.clone !== 'function') { stats.skipped += 1; return; }
+        const header = response.headers && response.headers.get('content-type');
+        if (response.redirected || (response.url && actionFor(response) !== context.action)) {
+          stats.skipped += 1;return;
+        }
+        // Some game responses are JSON with a plain-text or HTML MIME label.
+        // Only consider HTML-labelled fetches at a verified final game URL.
+        if (header && !/^(?:(?:application|text)\/(?:[\w.-]+\+)?json|text\/plain)\b/i.test(header)
+            && !(response.url && /^text\/html\b/i.test(header))) {
+          stats.skipped += 1;
+          return;
+        }
+        const length = response.headers && Number(response.headers.get('content-length'));
+        if (length > RESPONSE_LIMIT) { stats.skipped += 1; return; }
+        const copy = response.clone();
+        Promise.all([limitedText(copy, RESPONSE_LIMIT), bodyPromise]).then(([text, request]) => {
+          if (text === null || !/^\s*\{/.test(text)) { stats.skipped += 1; return; }
+          let data;
+          try { data = JSON.parse(text); } catch (_) { stats.skipped += 1; return; }
+          dispatch(context, request, data);
+        }).catch(() => diagnostic('response-read', 'A game response could not be read by the helper.'));
+      } catch (_) {
+        diagnostic('response-clone', 'A game response could not be copied by the helper.');
+      }
+    }
+
+    function fetchWrapper(input, init) {
+      const action = actionFor(input);
+      const context = action ? makeContext(action, 'fetch') : null;
+      const bodyPromise = context && context.wasActive ? requestBody(input, init, action) : Promise.resolve(null);
+      let result;
+      // A few old fetch polyfills create an XHR synchronously. Ignore that XHR
+      // to avoid recording the same result twice; native fetch needs no flag.
+      fetchDepth += 1;
+      try { result = Reflect.apply(oldFetch, this, arguments); }
+      finally { fetchDepth -= 1; }
+      if (context) {
+        try {
+          if (result && typeof result.then === 'function') {
+            result.then(
+              response => observeResponse(response, context, bodyPromise),
+              () => { /* Preserve the original rejection without another rejection. */ }
+            ).catch(() => diagnostic('fetch-observer', 'Fetch observation is unavailable.'));
+          }
+        } catch (_) { diagnostic('fetch-observer', 'Fetch observation is unavailable.'); }
+      }
+      return result;
+    }
+
+    function clearXHR(xhr) {
+      const record = xhrListeners.get(xhr);
+      if (!record) return;
+      try { xhr.removeEventListener('loadend', record.listener); } catch (_) {}
+      xhrListeners.delete(xhr);
+      pendingXHR.delete(record);
+    }
+
+    function openWrapper(method, url) {
+      clearXHR(this);
+      const result = Reflect.apply(oldOpen, this, arguments);
+      xhrInfo.set(this, { action: actionFor(url), fromFetch: fetchDepth > 0 });
+      return result;
+    }
+
+    function sendWrapper(body) {
+      const xhr = this;
+      const info = xhrInfo.get(xhr);
+      clearXHR(xhr);
+      if (info && info.action && !info.fromFetch && !stopped) {
+        const context = makeContext(info.action, 'xhr');
+        const bodyPromise = context.wasActive ? requestBody(null, { body }, info.action) : Promise.resolve(null);
+        const listener = () => {
+          clearXHR(xhr);
+          if (!context.wasActive || !active()) { stats.skipped += 1; return; }
+          try {
+            if (!xhr.status) { stats.skipped += 1; return; }
+            const header = xhr.getResponseHeader('content-type');
+            if (xhr.responseURL && actionFor(xhr.responseURL) !== context.action) { stats.skipped += 1;return; }
+            if (header && !/^(?:(?:application|text)\/(?:[\w.-]+\+)?json|text\/(?:plain|html))\b/i.test(header)) {
+              stats.skipped += 1;
+              return;
+            }
+            let data;
+            if (xhr.responseType === 'json') {
+              // XHR exposes the same object to the game. Make a detached copy
+              // so a helper consumer cannot accidentally change that object.
+              const text = JSON.stringify(xhr.response);
+              if (!text || text.length > RESPONSE_LIMIT) { stats.skipped += 1; return; }
+              data = JSON.parse(text);
+            } else if (!xhr.responseType || xhr.responseType === 'text') {
+              const text = xhr.responseText;
+              if (typeof text !== 'string' || text.length > RESPONSE_LIMIT) { stats.skipped += 1; return; }
+              try { data = JSON.parse(text); } catch (_) { stats.skipped += 1; return; }
+            } else { stats.skipped += 1; return; }
+            bodyPromise.then(request => dispatch(context, request, data))
+              .catch(() => diagnostic('xhr-body', 'An optional game request body could not be read.'));
+          } catch (_) { diagnostic('xhr-response', 'An XMLHttpRequest response could not be read by the helper.'); }
+        };
+        const record = { xhr, listener };
+        try {
+          xhr.addEventListener('loadend', listener);
+          xhrListeners.set(xhr, record);
+          pendingXHR.add(record);
+        } catch (_) { diagnostic('xhr-listener', 'XMLHttpRequest observation is unavailable.'); }
+      }
+      try { return Reflect.apply(oldSend, this, arguments); }
+      catch (error) { clearXHR(xhr); throw error; }
+    }
+
+    if (typeof oldFetch === 'function') {
+      try {
+        scope.fetch = fetchWrapper;
+        stats.fetchInstalled = scope.fetch === fetchWrapper;
+        if (!stats.fetchInstalled) diagnostic('fetch-install', 'The page did not allow fetch observation.');
+      } catch (_) { diagnostic('fetch-install', 'The page did not allow fetch observation.'); }
+    }
+    if (typeof oldOpen === 'function' && typeof oldSend === 'function') {
+      try {
+        xhrPrototype.open = openWrapper;
+        xhrPrototype.send = sendWrapper;
+        stats.xhrInstalled = xhrPrototype.open === openWrapper && xhrPrototype.send === sendWrapper;
+        if (!stats.xhrInstalled) throw new Error('not-installed');
+      } catch (_) {
+        if (xhrPrototype.open === openWrapper) { try { xhrPrototype.open = oldOpen; } catch (_) {} }
+        if (xhrPrototype.send === sendWrapper) { try { xhrPrototype.send = oldSend; } catch (_) {} }
+        diagnostic('xhr-install', 'The page did not allow XMLHttpRequest observation.');
+      }
+    }
+
+    function restore() {
+      stopped = true;
+      for (const record of Array.from(pendingXHR)) clearXHR(record.xhr);
+      if (scope.fetch === fetchWrapper) { try { scope.fetch = oldFetch; } catch (_) {} }
+      if (xhrPrototype && xhrPrototype.open === openWrapper) { try { xhrPrototype.open = oldOpen; } catch (_) {} }
+      if (xhrPrototype && xhrPrototype.send === sendWrapper) { try { xhrPrototype.send = oldSend; } catch (_) {} }
+      stats.fetchInstalled = false;
+      stats.xhrInstalled = false;
+    }
+
+    return { restore, stats };
+  }
+
+  return { attach };
+})();
+
+
+// Word list and guide destinations supplied in the user's v3.1.9 source.
+// These guide/map references are retained, not independently certified current.
+const CT_WORDS = ['holly and ivy','elf','eve','fir','ham','icy','ivy','joy','pie','toy','gift','gold','list','love','nice','sled','star','wish','wrap','xmas','yule','angel','bells','cider','elves','goose','holly','jesus','merry','myrrh','party','skate','visit','candle','creche','cookie','eggnog','family','frosty','icicle','joyful','manger','season','spirit','tinsel','turkey','unwrap','wonder','winter','wreath','charity','chimney','festive','holiday','krampus','mittens','naughty','package','pageant','rejoice','rudolph','scrooge','snowman','sweater','tidings','firewood','nativity','reindeer','shopping','snowball','stocking','toboggan','trimming','vacation','wise men','workshop','yuletide','chestnuts','christmas','fruitcake','greetings','mince pie','mistletoe','ornaments','snowflake','tradition','candy cane','decoration','ice skates','jack frost','north pole','nutcracker','saint nick','yule log','card','jolly','hope','scarf','candy','sleigh','parade','snowy','wassail','blizzard','noel','partridge','give','carols','tree','fireplace','socks','lights','kings','goodwill','sugarplum','bonus','coal','snow','happy','presents','pinecone'];
+const ctForum = t => 'https://www.torn.com/forums.php#/p=threads&f=61&t=' + t + '&b=0&a=0';
+const ctTenGlobes = {name:'10 Globes walkthrough',url:ctForum(16201437)};
+const CT_GUIDES = [
+ {globe:'Candy Cane',map:'Christmas Town',id:'5be8379b241ebe455993a48e',guides:[{name:'Bunnyphobia (2026)',url:ctForum(16631792)}]},
+ {globe:'Labyrinth',map:'Chedburn Towers',id:'5ddbf72d9b1c9ed5a02db96b',guides:[ctTenGlobes]},
+ {globe:'Car',map:'Kiss My Festivus 19',id:'5dcad3790bbda5818177f67a',guides:[ctTenGlobes]},
+ {globe:'Gravestone',map:'Holiday Terror',id:'5db1c849a86d0d10433ff89d',guides:[{name:'Video walkthrough',url:'https://www.youtube.com/watch?v=b8_vZjgJhAE&t=2275s'}]},
+ {globe:'Sawmill',map:'Stanley Hotel',id:'5dd407720bbda57f1c26faa9',guides:[ctTenGlobes]},
+ {globe:'House',map:'Pokemon CT v2.0',id:'5f8db38fb7015a05a01b9312',guides:[ctTenGlobes,{name:'Long Way / Maltese / Pokemon / CT',url:ctForum(16254516)}]},
+ {globe:'Ship Wheel',map:'Among Us in Torn',id:'5fadac5ca3778521ed06d5bb',guides:[ctTenGlobes]},
+ {globe:'Gargoyle',map:'DoggoQuest',id:'5fe73b1684282e491c4c917e',guides:[ctTenGlobes]},
+ {globe:'Skates',map:'Winter in Gatlin',id:'5db19d3b0bbda5ba2672c0db',guides:[{name:'Picture guide',url:ctForum(16310684)}]},
+ {globe:'Puzzle',map:'Kidnapped Santa',id:'5f8f1fce15d0f81cb74d138d',guides:[ctTenGlobes]},
+ {globe:'Fairground',map:'Maltese Snow Globe',id:'5fff933ec57728037c0d6f79',guides:[{name:'Picture walkthrough',url:ctForum(16254804)},{name:'Long Way / Maltese / Pokemon / CT',url:ctForum(16254516)}]},
+ {globe:'Jail',map:'Long Way From Home',id:null,guides:[],note:'The supplied script marked this map closed. Current availability is unverified.'},
+ {globe:'Twinkle',map:'Police Navidad',id:'61c618fdde77a73e6f726897',guides:[{name:'Police Navidad guide',url:ctForum(16373921)}]},
+ {globe:'Industrial',map:'Goblin King Quest',id:'61c9b5b6afb19d541f0746f8',guides:[{name:'Walkthrough',url:ctForum(16310364)}]},
+ {globe:'Scarecrow',map:'Rickmas Torn',id:'61e05a61dfbf5c4f5d177792',guides:[{name:'Picture guide',url:ctForum(16310708)}]},
+ {globe:'Ambulance',map:'Christmystery Town',id:'6508e6b190cd280ff30ba4ba',guides:[{name:'Walkthrough',url:ctForum(16439037)}]},
+ {globe:'Seraphim',map:'Legend of Torn',id:'5fe0f7b0b77f506cf56dddda',guides:[{name:'Written guide (Penetration)',url:ctForum(16439435)},{name:'Yenna video',url:'https://www.youtube.com/watch?v=puyZvpI0K5c&t=1s'}]},
+ {globe:'Tinselwood',map:'Tinseltown',id:'6949702ba97d1e63b80ac10e',guides:[{name:'Scarlet-Omerta (2026)',url:ctForum(16631933)}]},
+ {globe:'Teddy',map:'Christmas Mountain',id:'69502aeef99cf3b9d20b91c4',guides:[{name:'Potator (2026)',url:ctForum(16631782)}]},
+ {globe:'Tree',map:'No map listed',id:null,guides:[],note:'The supplied script described this as a random drop in 2026. Not independently verified.'}
+];
+// Exact sprite prefixes from the supplied source. Unknown sprites are left intact.
+const CT_CLAW_PREFIXES = ['AAADAFBMVEUAAADuy','AAADAFBMVEUAAADu4','AAADAFBMVEUAAADms','AAADAFBMVEUAAADjr','AAADAFBMVEUAAADj4','AAADAFBMVEUAAADSx','AAADAFBMVEUAAADPy','AAADAFBMVEUAAADOx','AAADAFBMVEUAAADLx','AAADAFBMVEUAAADKq','AAADAFBMVEUAAADCS','AAADAFBMVEUAAAD03','AAADAFBMVEUAAACun','AAADAFBMVEUAAACnk','AAADAFBMVEUAAACmg','AAADAFBMVEUAAACSe','AAADAFBMVEUAAACGL','AAADAFBMVEUAAAC1U','AAADAFBMVEUAAAC0w','AAADAFBMVEUAAAByX','AAADAFBMVEUAAABsX','AAADAFBMVEUAAAB7g','AAACzVBMVEUAAACTM','AAAC9FBMVEUAAADlw','AAAC9FBMVEUAAAD67','AAAC9FBMVEUAAACnR','AAAC91BMVEUAAADy2','AAAC91BMVEUAAADrw','AAAC91BMVEUAAADlt','AAAC91BMVEUAAADl5','AAAC91BMVEUAAADgp','AAAC91BMVEUAAADgo','AAAC91BMVEUAAADak','AAAC91BMVEUAAADKx','AAAC91BMVEUAAADJn','AAAC91BMVEUAAAD9+','AAAC91BMVEUAAAD57','AAAC91BMVEUAAAD16','AAAC91BMVEUAAAClR','AAAC91BMVEUAAACdN','AAAC91BMVEUAAAC0R','AAAC91BMVEUAAABxW','AAAC8VBMVEUAAADKe','AAAC8VBMVEUAAADKc','AAAC7lBMVEUAAACXN','AAAC/VBMVEUAAADy1','AAAC/VBMVEUAAADw7','AAAC/VBMVEUAAADvz','AAAC/VBMVEUAAADu6','AAAC/VBMVEUAAADsx','AAAC/VBMVEUAAADrx','AAAC/VBMVEUAAADr1','AAAC/VBMVEUAAADpv','AAAC/VBMVEUAAADnt','AAAC/VBMVEUAAADe6','AAAC/VBMVEUAAADc2','AAAC/VBMVEUAAADVg','AAAC/VBMVEUAAADOv','AAAC/VBMVEUAAADLh','AAAC/VBMVEUAAADFV','AAAC/VBMVEUAAADEx','AAAC/VBMVEUAAAD68','AAAC/VBMVEUAAAD28','AAAC/VBMVEUAAACup','AAAC/VBMVEUAAACQN','AAAC/VBMVEUAAAC0p','AAAC/VBMVEUAAAC0l','AAAC/VBMVEUAAABsX','AAAC/VBMVEUAAABpe','AAAC/VBMVEUAAAB2V','AAAC/VBMVEUAAAB/e','AAAC+lBMVEUAAADy1','AAAC+lBMVEUAAADt5','AAAC+lBMVEUAAADj4','AAAC+lBMVEUAAADf0','AAAC+lBMVEUAAADcr','AAAC+lBMVEUAAADal','AAAC+lBMVEUAAADLv','AAAC+lBMVEUAAADJx','AAAC+lBMVEUAAAD9+','AAAC+lBMVEUAAACnl','AAAC+lBMVEUAAACWM','AAAC+lBMVEUAAACMh','AAAC+lBMVEUAAAC+Y'];
+
+
+const CT_CSS = `#ctip-root, #ctip-panel { --ctip-bg:#172431;--ctip-card:#213342;--ctip-text:#f2f6fa;--ctip-muted:#b7c9d8;--ctip-line:#476070;--ctip-accent:#78d4ec; color:var(--ctip-text);background:var(--ctip-bg);font:14px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;box-sizing:border-box;isolation:isolate;color-scheme:dark;text-align:left; }
+#ctip-root *, #ctip-panel * { box-sizing:border-box; }
+#ctip-root [hidden], #ctip-panel [hidden] { display:none !important; }
+#ctip-root { border:1px solid var(--ctip-line);border-radius:12px;margin:10px 0;max-width:100%;padding:10px; }
+#ctip-root.ctip-fallback { position:relative;margin:10px;z-index:9999; }
+#ctip-root .ctip-toolbar { display:flex;align-items:center;gap:6px;flex-wrap:wrap; }
+#ctip-root strong { color:var(--ctip-accent);margin-right:auto; }
+#ctip-root button, #ctip-panel button, #ctip-panel .ctip-link { appearance:none;-webkit-appearance:none;min-height:44px;min-width:44px;border:1px solid var(--ctip-line);border-radius:8px;background:var(--ctip-card);color:var(--ctip-text);font:inherit;padding:9px 12px;cursor:pointer;touch-action:manipulation;margin:0;box-shadow:none;text-shadow:none; }
+#ctip-root button[aria-pressed=true], #ctip-panel .ctip-primary { background:#14566b;border-color:#78d4ec; }
+#ctip-root button:focus-visible, #ctip-panel :focus-visible { outline:3px solid #ffd566;outline-offset:2px; }
+#ctip-panel button:disabled { opacity:.5;cursor:default; }
+#ctip-panel a { color:#8ce1f4;overflow-wrap:anywhere; }
+#ctip-panel .ctip-link { display:inline-flex;align-items:center;text-decoration:none; }
+#ctip-panel { position:fixed;z-index:2147483000;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));width:min(390px,calc(100vw - 24px));max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:hidden;border:1px solid var(--ctip-line);border-radius:14px;box-shadow:0 12px 40px #0007;display:flex;flex-direction:column; }
+#ctip-panel.ctip-compact .ctip-body { display:none; }
+#ctip-panel .ctip-head { display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--ctip-line);flex-shrink:0; }
+#ctip-panel .ctip-drag { flex:1;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;font-weight:700;min-height:44px;display:flex;align-items:center; }
+#ctip-panel .ctip-body { padding:12px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch; }
+#ctip-panel h3 { font-size:17px;line-height:1.3;margin:0 0 10px;color:var(--ctip-text); }
+#ctip-panel h4 { font-size:15px;margin:16px 0 6px;color:var(--ctip-accent); }
+#ctip-panel p { margin:8px 0; }
+#ctip-panel .ctip-row { display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0; }
+#ctip-panel .ctip-row > button { flex:1; }
+#ctip-panel input[type=text], #ctip-panel input[type=number], #ctip-panel select, #ctip-panel textarea { display:block;width:100%;font:16px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:var(--ctip-text);background:#0d1a25;border:1px solid var(--ctip-line);border-radius:8px;padding:10px;min-height:44px; }
+#ctip-panel input[type=checkbox] { width:24px;height:24px;accent-color:#78d4ec;margin:0;flex-shrink:0; }
+#ctip-panel input[type=color] { width:48px;height:40px;flex-shrink:0;border:1px solid var(--ctip-line);background:transparent; }
+#ctip-panel .ctip-setting { display:flex;align-items:center;gap:10px;min-height:48px;border-bottom:1px solid #47607066;padding:6px 0; }
+#ctip-panel .ctip-setting > label { flex:1; }
+#ctip-panel .ctip-muted, #ctip-root .ctip-muted { color:var(--ctip-muted);font-size:12px; }
+#ctip-panel .ctip-notice, #ctip-root .ctip-notice { color:#ffe39b; }
+#ctip-panel .ctip-error { color:#ffb6b6; }
+#ctip-panel .ctip-success { color:#adf0bc; }
+#ctip-panel .ctip-feedback { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0; }
+#ctip-panel .ctip-feedback button { min-height:60px;white-space:normal;padding:6px;font-size:13px; }
+#ctip-panel [data-feedback=red] { background:#872f35;color:#fff; }
+#ctip-panel [data-feedback=orange] { background:#8a590b;color:#fff; }
+#ctip-panel [data-feedback=green] { background:#226738;color:#fff; }
+#ctip-panel .ctip-suggestion { width:100%;font-size:20px;font-weight:700;color:#b6f3cf;margin:8px 0; }
+#ctip-panel .ctip-history { max-height:200px;overflow:auto;padding-left:24px; }
+#ctip-panel .ctip-history li { padding:5px 0; }
+#ctip-panel .ctip-chip { display:inline-block;min-width:30px;text-align:center;padding:5px 7px;border-radius:5px;margin-right:4px; }
+#ctip-root .ctip-nearby { display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px; }
+#ctip-root .ctip-nearby > section { background:var(--ctip-card);border-radius:8px;padding:7px 9px;min-width:0; }
+#ctip-root .ctip-nearby ul { padding:0;list-style:none;max-height:110px;overflow:auto;margin:4px 0; }
+#ctip-root .ctip-status { margin-top:6px; }
+#ctip-root .ctip-game { border-top:1px solid var(--ctip-line);padding-top:8px;margin-top:8px;max-height:230px;overflow:auto; }
+#ctip-root .ctip-game h4 { margin:0 0 6px;font-size:15px;color:var(--ctip-accent); }
+#ctip-root .ctip-game p { margin:4px 0; }
+#ctip-root .ctip-phrase { display:inline-block;padding:5px 8px;margin:3px;border:1px solid #78d4ec;border-radius:6px;white-space:pre-wrap; }
+#ctip-panel .ctip-table-wrap { overflow:auto; }
+#ctip-panel table { width:100%;border-collapse:collapse;font:inherit; }
+#ctip-panel th,#ctip-panel td { text-align:left;padding:8px 5px;border-bottom:1px solid var(--ctip-line);white-space:nowrap; }
+#ctip-panel th:first-child,#ctip-panel td:first-child { white-space:normal;min-width:105px; }
+#ctip-panel .ctip-guides { display:grid;gap:8px;margin:12px 0; }
+.items-layer .ct-item[data-ctip-highlight]::after, .ct-user.npc[data-ctip-highlight]::after { content:'';position:absolute;inset:-4px;border:3px solid var(--ctip-highlight,#ffe779);border-radius:50%;box-shadow:0 0 8px var(--ctip-highlight,#ffe779);pointer-events:none;z-index:15; }
+.ctip-pulse .items-layer .ct-item[data-ctip-highlight]::after, .ctip-pulse .ct-user.npc[data-ctip-highlight]::after { animation:ctip-ring 2s ease-in-out infinite; }
+@keyframes ctip-ring { 50% { box-shadow:0 0 14px 4px var(--ctip-highlight,#ffe779); } }
+.ctip-wreath img[alt='christmas wreath'], .ctip-snowball div[class^='moving-block'] img[alt^='santa'] { opacity:.08 !important; }
+[data-ctip-garland] { outline:3px solid #f7d85c !important;outline-offset:-3px; }
+.ctip-garland-anchor { position:relative; }
+.ctip-garland-badge { position:absolute;top:2px;right:2px;z-index:25;min-width:20px;padding:2px 5px;background:#ffe576;color:#172431;border:1px solid #483c00;border-radius:5px;font:bold 15px/1.2 -apple-system,sans-serif;pointer-events:none; }
+.ctip-map-frame { pointer-events:none;position:absolute;inset:0;z-index:30;border-style:solid;border-color:#c1d4e8ee;box-sizing:border-box; }
+@media (prefers-reduced-motion:reduce) { .ctip-pulse [data-ctip-highlight]::after { animation:none !important; } }
+@media (max-width:520px) { #ctip-root .ctip-toolbar strong { width:100%; } #ctip-root .ctip-toolbar button { flex:1;padding:8px 10px; } #ctip-root .ctip-nearby { grid-template-columns:1fr; } }
+#ctip-panel .ctip-word-result { overflow-wrap:anywhere; }
+#ctip-panel .ctip-word-suggest { color:var(--ctip-accent);font-weight:600; }
+#ctip-panel[data-kind="hangman"] label, #ctip-panel[data-kind="fixer"] label { display:block;margin:8px 0; }
+#ctip-panel[data-kind="hangman"] input, #ctip-panel[data-kind="fixer"] input { margin-top:4px;letter-spacing:2px;text-transform:uppercase; }
+`;
+
+
+// Best-effort readers for visible puzzle boards. Only use rendered text within
+// a recognised game. No application state, answers in attributes or hidden text.
+const CT_BOARD_WRAP = '[class*="ctMiniGameWrapper"]';
+const CT_BOARD_KEYS = '[class*="alphabet___"]';
+const CT_BOARD_GROUPS = '[class*="word___"],[class*="wordRow___"],[class*="word-row___"],[class*="maskedWord___"],[class*="wordLetters___"]';
+function ctipBoardView(doc) {
+  const cache=new WeakMap();
+  function visible(el) {
+    if (!el) return false;
+    if (cache.has(el)) return cache.get(el);
+    const css=doc.defaultView?.getComputedStyle(el);
+    const ok=!el.matches('[hidden],[aria-hidden="true"],#ctip-root,#ctip-panel') &&
+      (!css || (css.display!=='none' && css.visibility!=='hidden' && css.visibility!=='collapse' && css.opacity!=='0')) &&
+      (!el.parentElement || visible(el.parentElement));
+    cache.set(el,ok);return ok;
+  }
+  const shown=el=>visible(el) && (!el.getClientRects || el.getClientRects().length>0);
+  const select=(root,query)=>Array.from(root.querySelectorAll(query)).filter(shown);
+  const read=node=>String(node.innerText ?? '').trim().toUpperCase();
+  const innermost=list=>list.filter(node=>!list.some(other=>node!==other && node.contains(other)));
+  return {shown,select,read,innermost};
+}
+function ctipReadHangmanBoard(doc=document) {
+  const {shown,select,read,innermost}=ctipBoardView(doc);
+  const keys=select(doc,CT_BOARD_KEYS);
+  if (keys.length>1) return null;
+  const alphabet=keys[0];
+  const named=select(doc,'.status-title').some(t=>/\bHANGMAN\b/.test(read(t)));
+  let root=alphabet?.closest(CT_BOARD_WRAP+',[class*="hangman___"]');
+  if (!root && named) root=select(doc,CT_BOARD_WRAP)[0] || alphabet?.closest('.status-area-container');
+  if (!root || (alphabet && !root.contains(alphabet))) return null;
+  const groups=select(root,CT_BOARD_GROUPS).filter(node=>!alphabet || (!alphabet.contains(node)&&!node.contains(alphabet)));
+  const words=[];
+  for (const group of innermost(groups)) {
+    const cells=Array.from(group.children).filter(shown);
+    let word='';
+    if (cells.length && cells.every(c=>/^[A-Z_?–—-]?$/.test(read(c)))) {
+      word=cells.map(c=>/^[A-Z]$/.test(read(c))?read(c):'_').join('');
+    } else word=read(group).replace(/[?–—-]/g,'_').replace(/\s/g,'');
+    if (!/^[A-Z_]{1,60}$/.test(word)) return null;
+    words.push(word);
+  }
+  const pattern=words.join(' ');
+  if (pattern.length<3 || pattern.length>120 || !pattern.includes('_')) return null;
+  const used=selector=>alphabet?select(alphabet,selector).map(read).filter(s=>/^[A-Z]$/.test(s)):[];
+  const misses=[...new Set(used('[class*="wrong-letter___"]'))].join('');
+  if (misses.length>=6 || [...misses].some(c=>pattern.includes(c)) ||
+      used('[class*="correct-letter___"]').some(c=>!pattern.includes(c))) return null;
+  return {pattern,misses};
+}
+function ctipReadWordBoard(doc=document) {
+  const {select,read,innermost}=ctipBoardView(doc);
+  const named=select(doc,'.status-title').some(t=>/\bWORD\s*FIXER\b/.test(read(t)));
+  const roots=select(doc,named?CT_BOARD_WRAP+',[class*="wordFixer___"]':'[class*="wordFixer___"]');
+  const candidates=new Set();
+  for (const root of innermost(roots)) {
+    if (select(root,CT_BOARD_KEYS).length) continue;
+    const groups=innermost(select(root,CT_BOARD_GROUPS+',[class*="scrambledWord___"],[class*="jumbledWord___"]'));
+    const letters=[];
+    for (const area of groups.length ? groups : [root]) {
+      const cells=select(area,'span,div,button,li').filter(el=>!el.childElementCount && /^[A-Z]$/.test(read(el)));
+      if (cells.length) letters.push(...cells.map(read));
+      else if (groups.length && /^[A-Z\s]{3,60}$/.test(read(area))) letters.push(read(area).replace(/\s/g,''));
+    }
+    const word=letters.join('');
+    if (word.length>=3 && word.length<=60 && !word.includes('ABCDEFGHIJKLMNOPQRSTUVWXYZ')) candidates.add(word);
+  }
+  return candidates.size===1?[...candidates][0]:null;
+}
+
+
+// Word tools never write to a Torn form. They use the same dictionary and
+// candidate rules for the page, the server response and manual entry.
+function ctipHangmanResult(lengths,history) {
+  const candidates = CTPuzzles.hangmanCandidates(ctipAllWords(),lengths,history);
+  const letters = CTPuzzles.suggestLetters(candidates,history.map(h => h.letter)).slice(0,5);
+  return {
+    text:candidates.length ? 'Possible words ('+candidates.length+'): '+candidates.join(', ') : 'No saved word fits. Check the pattern and misses, or add a word in Settings.',
+    detail:letters.length ? 'Suggested letters: '+letters.map(x => x.letter+' ('+x.count+'/'+x.total+' candidates)').join(' · ') : ''
+  };
+}
+function ctipPattern(raw,wrong='') {
+  let pattern = raw.trim().toUpperCase().replace(/\s+/g,' ').replace(/[?*.\-–—]/g,'_');
+  if (/^\d+(?: \d+)*$/.test(pattern)) {
+    const sizes = pattern.split(' ').map(Number);
+    if (sizes.length > 12 || sizes.some(n => n < 1 || n > 60)) throw new Error('Use word lengths from 1 to 60.');
+    pattern = sizes.map(n => '_'.repeat(n)).join(' ');
+  }
+  if (pattern.length > 120 || !/^[A-Z_]+(?: [A-Z_]+)*$/.test(pattern)) throw new Error('Enter letters and blanks, or a word length such as 5.');
+  const misses = [...new Set(wrong.toUpperCase().replace(/[\s,]+/g,''))].join('');
+  if (/[^A-Z]/.test(misses)) throw new Error('Enter letters only for misses.');
+  const positions = new Map();
+  for (let i=0;i<pattern.length;i++) {
+    const ch = pattern[i];if (!/[A-Z]/.test(ch)) continue;
+    if (!positions.has(ch)) positions.set(ch,[]);
+    positions.get(ch).push(i);
+  }
+  for (const ch of misses) {
+    if (positions.has(ch)) throw new Error(ch+' is in the word. Remove it from misses.');
+    positions.set(ch,[]);
+  }
+  const history = Array.from(positions,([letter,positions]) => ({letter,positions}));
+  const lengths = pattern.split(' ').map(word => word.length);
+  return {pattern,misses,lengths,history};
+}
+function ctipHangmanPattern(game) {
+  if (game.pattern) return {pattern:game.pattern,misses:game.misses || ''};
+  if (!game.lengths?.length) return null;
+  const mask = game.lengths.map(n => '_'.repeat(n)).join(' ').split('');
+  let misses = '';
+  for (const {letter,positions} of game.history) {
+    if (!positions.length) misses += letter;
+    for (const i of positions) {
+      if (i >= mask.length || (mask[i] !== '_' && mask[i] !== letter)) return null;
+      mask[i]=letter;
+    }
+  }
+  return {pattern:mask.join(''),misses};
+}
+function ctipFixWord(input) {
+  const matches = CTPuzzles.matchAnagrams(input,ctipAllWords());
+  return matches.length ? matches.join(' · ') : 'No match in the saved dictionary'+(input ? ' for “'+input+'”. Check the letters or add the answer in Settings.' : '. Tap Word Fixer to enter the letters.');
+}
+function ctipDisplayedGame() {
+  const board = ctipState.boardClue, game = ctipState.game;
+  if (!board) return game;
+  if (!game || game.type !== board.type) return board;
+  if (game.type === 'gameHangman') {
+    const reply = ctipHangmanPattern(game);
+    if (!reply || game.text.startsWith('Unable') || game.text.startsWith('This Hangman')) return board;
+    // A server reply can contain misses that a board does not show.
+    if (reply.pattern === board.pattern && reply.misses.length >= board.misses.length) return game;
+    if (board.pattern.replace(/[_ ]/g,'').length > reply.pattern.replace(/[_ ]/g,'').length ||
+        board.misses.length > reply.misses.length) return board;
+  }
+  if (game.type === 'gameWordFixer' && !game.word) return board;
+  return game;
+}
+function ctipSyncBoards() {
+  if (!document.body || !ctipActive()) return;
+  let clue = null;
+  try {
+    const board = ctipState.prefs.hangman && ctipReadHangmanBoard(document);
+    if (board) {
+      const parsed = ctipPattern(board.pattern,board.misses);
+      clue = {type:'gameHangman',title:'Hangman',...parsed,...ctipHangmanResult(parsed.lengths,parsed.history)};
+    }
+  } catch (_) { /* Optional board layouts may be unavailable during a redraw. */ }
+  if (!clue && ctipState.prefs.word_fixer) {
+    try {
+      const word = ctipReadWordBoard(document);
+      if (word) clue = {type:'gameWordFixer',title:'Word Fixer',word,text:ctipFixWord(word)};
+    } catch (_) { /* A manual tool remains available. */ }
+  }
+  ctipState.boardClue = clue;
+}
+function ctipHangmanPanel(body) { ctipWordToolsPanel(body,true); }
+function ctipWordFixerPanel(body) { ctipWordToolsPanel(body,false); }
+function ctipWordToolsPanel(body,hangman) {
+  const type = hangman ? 'gameHangman' : 'gameWordFixer';
+  const input = (label,placeholder) => ctipEl('input',{type:'text','aria-label':label,placeholder,
+    maxlength:120,autocomplete:'off',spellcheck:'false',autocapitalize:'characters',autocorrect:'off'});
+  const main = input(hangman?'Word pattern or lengths':'Scrambled letters',hangman?'_ELL_ or 5':'e.g. FLE');
+  const wrong = input('Missed letters','e.g. XZ');
+  const help = ctipEl('p',{class:'ctip-muted'},hangman?
+    'Use a dash for each blank and a space between words. You can also start with word lengths such as 5 or 4 3.':
+    'Enter the letters in any order. Spaces are optional.');
+  const stateKey = hangman ? 'manualPattern' : 'manualWord';
+  main.value = ctipState[stateKey] || '';wrong.value = hangman ? ctipState.manualMisses : '';
+  let auto = !main.value && !wrong.value;
+  const label = ctipEl('p',{class:'ctip-muted'});
+  const result = ctipEl('div',{'aria-live':'polite',class:'ctip-word-result'});
+  const suggestion = ctipEl('p',{class:'ctip-word-suggest'}),answer = ctipEl('p');
+  result.append(suggestion,answer);
+  function render() {
+    let value = main.value.trim(),misses = wrong.value.trim(),from = 'Manual entry';
+    if (auto) {
+      const live = ctipDisplayedGame();
+      if (live?.type === type) {
+        if (hangman) {
+          const key = ctipHangmanPattern(live);
+          if (key) {value=key.pattern;misses=key.misses;}
+        } else value = live.word || '';
+        from = live === ctipState.boardClue ? 'Reading board' : 'Game reply';
+      }
+      if (!value) from = 'Enter letters below or tap Read game.';
+    }
+    ctipText(label,from+(auto && value?' · '+value+(misses?' · Misses '+misses:''):''));
+    let text='',detail='';
+    try {
+      if (value && hangman) {
+        const parsed = ctipPattern(value,misses);
+        ({text,detail}=ctipHangmanResult(parsed.lengths,parsed.history));
+      } else if (value) {
+        text = /^[a-z\s]+$/i.test(value) ? ctipFixWord(value) : 'Use letters and spaces only.';
+      }
+    } catch (error) { text=error.message; }
+    ctipText(suggestion,detail);ctipText(answer,text);
+  }
+  function edit() {
+    auto = false;ctipState[stateKey]=main.value;
+    if (hangman) ctipState.manualMisses=wrong.value;
+    render();
+  }
+  function reset(read) {
+    main.value='';wrong.value='';edit();auto=read;
+    if (read) {ctipSyncBoards();ctipRenderGame();}
+    render();
+  }
+  for (const node of [main,wrong]) {
+    node.addEventListener('input',edit);
+    for (const event of ['keydown','keyup','keypress']) node.addEventListener(event,e => {
+      if (e.key !== 'Escape') e.stopPropagation();
+      if (e.key === 'Enter') {e.preventDefault();node.blur();}
+    });
+  }
+  body.append(label,help,ctipEl('label',{},hangman?'Word pattern or lengths':'Scrambled letters',main));
+  if (hangman) body.append(ctipEl('label',{},'Missed letters',wrong));
+  body.append(ctipEl('div',{class:'ctip-row'},ctipButton('Read game',()=>reset(true)),ctipButton('Clear',()=>reset(false))),result);
+  ctipState.wordPanelRefresh = () => {if (auto) render();};
+  ctipSyncBoards();render();
+}
+
+
+const CT_VERSION = '4.0.4';
+const CT_PREFIX = 'ctip:v4:';
+const CT_SETTING_DEFS = [
+ ['items','Highlight items','#ffe779'],['gold_chest','Highlight gold chests','#ffe779'],
+ ['silver_chest','Highlight silver chests','#c8ddf3'],['bronze_chest','Highlight bronze chests','#eab47b'],
+ ['combo_chest','Highlight combination chests','#dfb4ff'],['chest_keys','Highlight keys','#a8ecb6'],
+ ['highlight_santa','Highlight Santa','#ff884e'],['highlight_npc','Highlight other NPCs','#ff884e'],
+ ['wreath','Wreath visual helper'],['snowball_shooter','Snowball visual helper'],['santa_clawz','Santa Claws visual helper'],
+ ['word_fixer','Word Fixer suggestions'],['hangman','Hangman suggestions'],['typoGame','Typocalypse word display'],
+ ['garland','Garland rotation hints'],['pulse','Animated highlight rings'],['sound','Item alert sound'],
+ ['expanded','Larger map (experimental)'],['extraMask','Extra mask removal'],['frame','Mask the expanded map edges']
+];
+const CT_DEFAULTS = Object.fromEntries(CT_SETTING_DEFS.map(([key]) => [key,!['pulse','sound','expanded','extraMask','frame'].includes(key)]));
+CT_DEFAULTS.colours = Object.fromEntries(CT_SETTING_DEFS.filter(x => x[2]).map(([key,,colour]) => [key,colour]));
+CT_DEFAULTS.guide = 0;
+CT_DEFAULTS.customWords = [];
+let ctipStorageOK = true;
+const ctipMemory = new Map();
+function ctipRead(key, fallback) {
+  if (ctipMemory.has(key)) return ctipMemory.get(key);
+  let raw;
+  try {
+    raw = localStorage.getItem(key);
+  } catch (_) { ctipStorageOK = false;return fallback; }
+  if (raw === null || raw.length > 2000000) return fallback;
+  try { return JSON.parse(raw); } catch (_) {return fallback;}
+}
+function ctipWrite(key,value) {
+  ctipMemory.set(key,value);
+  try { localStorage.setItem(key,JSON.stringify(value)); }
+  catch (_) { ctipStorageOK = false; }
+}
+function ctipPrefs(raw) {
+  const result = {...CT_DEFAULTS,colours:{...CT_DEFAULTS.colours},customWords:[]};
+  if (!raw || typeof raw !== 'object') return result;
+  for (const [key] of CT_SETTING_DEFS) if (typeof raw[key] === 'boolean') result[key] = raw[key];
+  for (const key of Object.keys(result.colours)) {
+    if (/^#[0-9a-f]{6}$/i.test(raw.colours?.[key] || '')) result.colours[key] = raw.colours[key];
+  }
+  if (Number.isInteger(raw.guide) && CT_GUIDES[raw.guide]) result.guide = raw.guide;
+  if (Array.isArray(raw.customWords)) result.customWords = [...new Set(raw.customWords.filter(x => typeof x === 'string' && /^[a-z]+(?: [a-z]+)*$/i.test(x) && x.length <= 60).map(x => x.toLowerCase()))].slice(0,500);
+  return result;
+}
+function ctipFinds(raw) {
+  const out = {items:{},updatedAt:null};
+  if (!raw || typeof raw.items !== 'object' || raw.items === null || Array.isArray(raw.items)) return out;
+  for (const [id,value] of Object.entries(raw.items).slice(0,10000)) {
+    const count = typeof value === 'number' ? value : value?.count;
+    if (!/^\d{1,9}$/.test(id) || !Number.isSafeInteger(count) || count < 1 || count > 1000000000) continue;
+    out.items[id] = {count,name:typeof value?.name === 'string' ? value.name.slice(0,120) : ''};
+  }
+  if (typeof raw.updatedAt === 'string') out.updatedAt = raw.updatedAt.slice(0,40);
+  return out;
+}
+const ctipState = {
+  prefs:ctipPrefs(ctipRead(CT_PREFIX+'prefs',null)),
+  finds:ctipFinds(ctipRead(CT_PREFIX+'finds',null) || ctipRead('ctHelperFound',null)),
+  prices:{},nearby:[],nearbyKnown:false,nearbySource:'',iconSnapshot:null,nearbyRender:'',spawn:0,speed:0,game:null,
+  mapSeq:0,gameSeq:0,seen:new Set(),seenAwards:new Set(),panel:null,root:null,
+  observer:null,network:null,refreshTimer:null,resizeTimer:null,started:false,stopped:false,
+  audio:null,audioReady:false,lastAlert:0,oldNearby:new Set(),lastDiagnostic:'',
+  garlandController:null,garlandToken:0,garlandHints:null,mapNode:null,mapWorld:null,expandedActive:false,
+  chestHistory:[],chestCandidates:CTPuzzles.chestCandidates(),suggestion:'159',feedback:[null,null,null],
+  boardClue:null,manualWord:'',manualPattern:'',manualMisses:'',wordPanelRefresh:null,
+  lastStatus:'',lastGameRender:'',mapMessage:'',panelCleanup:null
+};
+ctipLoadPrices(ctipRead(CT_PREFIX+'prices',null) || ctipRead('ctHelperItemInfo',null));
+function ctipLoadPrices(raw) {
+  const entries = Array.isArray(raw?.items) ? raw.items.filter(row => Array.isArray(row) && row.length >= 3).map(row => [String(row[0]),{name:row[1],value:row[2]}]) : Object.entries(raw?.items && typeof raw.items === 'object' ? raw.items : {});
+  const result = {};
+  for (const [id,value] of entries.slice(0,10000)) {
+    if (/^\d{1,9}$/.test(id) && value && typeof value.name === 'string' && Number.isFinite(value.value) && value.value >= 0) {
+      result[id] = {name:value.name.slice(0,120),value:value.value};
+    }
+  }
+  ctipState.prices = result;
+}
+function ctipActive() { return !ctipState.stopped && document.visibilityState === 'visible' && document.hasFocus(); }
+function ctipSavePrefs() { ctipWrite(CT_PREFIX+'prefs',ctipState.prefs); }
+function ctipEl(tag,attributes={},...children) {
+  const node = document.createElement(tag);
+  for (const [key,value] of Object.entries(attributes)) {
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2),value);
+    else if (value !== null && value !== false) node.setAttribute(key,value === true ? '' : String(value));
+  }
+  for (const child of children.flat()) if (child !== null && child !== undefined) node.append(child.nodeType ? child : document.createTextNode(String(child)));
+  return node;
+}
+function ctipText(node,text) { if (node && node.textContent !== String(text)) node.textContent = String(text); }
+function ctipButton(text,callback,attributes={}) { return ctipEl('button',{type:'button',...attributes,onclick:callback},text); }
+function ctipAllWords() { return [...new Set([...CT_WORDS,...ctipState.prefs.customWords])]; }
+function ctipDescribeImage(src) {
+  let path;
+  try { path = new URL(src,location.href).pathname.toLowerCase(); } catch (_) { return {key:'items',name:'Mystery gift',rank:9}; }
+  if (path.includes('/combinationchest/')) return {key:'combo_chest',name:'Combination chest',rank:2};
+  if (path.includes('/chests/')) {
+    if (/\/1\.gif$/.test(path)) return {key:'gold_chest',name:'Gold chest',rank:0};
+    if (/\/2\.gif$/.test(path)) return {key:'silver_chest',name:'Silver chest',rank:1};
+    if (/\/3\.gif$/.test(path)) return {key:'bronze_chest',name:'Bronze chest',rank:3};
+    return {key:null,name:'Chest (type unknown)',rank:4};
+  }
+  if (path.includes('/keys/')) return {key:'chest_keys',name:path.includes('bronze')?'Bronze key':path.includes('silver')?'Silver key':path.includes('gold')?'Gold key':'Key',rank:7};
+  return {key:'items',name:'Mystery gift',rank:8};
+}
+function ctipSetHighlight(node,key) {
+  if (key && ctipState.prefs[key]) {
+    if (node.getAttribute('data-ctip-highlight') !== key) node.setAttribute('data-ctip-highlight',key);
+    const colour = ctipState.prefs.colours[key];
+    if (node.style.getPropertyValue('--ctip-highlight') !== colour) node.style.setProperty('--ctip-highlight',colour);
+  } else if (node.hasAttribute('data-ctip-highlight')) {
+    node.removeAttribute('data-ctip-highlight');node.style.removeProperty('--ctip-highlight');
+  }
+}
+// Derive positions only from complete coordinate pairs. On the classic map,
+// the icon layer uses 30 CSS pixels per step, with positive Y pointing up.
+function ctipIconPosition(node,img) {
+  for (const element of [node,img]) {
+    for (const prefix of ['data-grid-','data-']) {
+      const x=element.getAttribute(prefix+'x'),y=element.getAttribute(prefix+'y');
+      if (/^-?\d{1,7}$/.test(x) && /^-?\d{1,7}$/.test(y)) return {x:Number(x),y:Number(y)};
+    }
+  }
+  const {left,top,transform} = node.style;
+  if (transform && transform !== 'none') return {};
+  const pixels = /^-?\d+(?:\.0+)?px$/;
+  if (!pixels.test(left) || !pixels.test(top)) return {};
+  const x = parseFloat(left)/30, y = -parseFloat(top)/30;
+  return Number.isSafeInteger(x) && Number.isSafeInteger(y) ? {x,y,estimated:true} : {};
+}
+function ctipSaveNearby(rows,source) {
+  ctipState.nearby = rows.sort((a,b) => a.rank-b.rank);
+  ctipState.nearbySource = source;ctipState.nearbyKnown = Boolean(source);
+  ctipRenderNearby();ctipMaybeAlert(rows);
+}
+function ctipSyncIcons(rows,hasLayer) {
+  // Keep a complete reply until the icons change. A repeated repaint or a
+  // preference change must never replace good coordinates with estimates.
+  const key = hasLayer ? JSON.stringify(rows) : null;
+  if (key === ctipState.iconSnapshot) return;
+  const previous = ctipState.iconSnapshot;
+  ctipState.iconSnapshot = key;
+  if (ctipState.nearbySource === 'response') {
+    const pool = ctipState.nearby.slice();
+    const matches = pool.length === rows.length && rows.every(icon => {
+      const index = pool.findIndex(entry => icon.name === entry.name &&
+        (icon.x == null || (icon.x === entry.x && icon.y === entry.y)));
+      if (index < 0) return false;
+      pool.splice(index,1);return true;
+    });
+    if (matches || (previous === null && !rows.length)) return;
+  }
+  ctipSaveNearby(rows,hasLayer ? 'icons' : '');
+}
+function ctipHighlight() {
+  const icons = [];
+  document.querySelectorAll('.items-layer .ct-item').forEach(node => {
+    const img = node.querySelector('img');
+    const src = img?.getAttribute('src') || img?.currentSrc || '';
+    const info = src ? ctipDescribeImage(src) : null;
+    ctipSetHighlight(node,info?.key);
+    if (!info || node.closest('[hidden]') || node.style.display === 'none' || node.style.visibility === 'hidden') return;
+    icons.push({...info,...ctipIconPosition(node,img),chest:info.rank <= 4});
+  });
+  ctipSyncIcons(icons,icons.length > 0 || Boolean(document.querySelector('.items-layer') || document.querySelector('.map-overview #world')));
+  document.querySelectorAll('.ct-user.npc').forEach(node => {
+    const svg = node.querySelector('svg[fill],svg [fill]');
+    const fill = svg?.getAttribute('fill')?.toLowerCase();
+    const namedSanta = /\bsanta\b/i.test([node.getAttribute('title'),node.getAttribute('aria-label')].filter(Boolean).join(' '));
+    ctipSetHighlight(node,namedSanta || fill === '#fa5b27' ? 'highlight_santa' : 'highlight_npc');
+  });
+}
+function ctipAddStyles() {
+  if (document.getElementById('ctip-style')) return;
+  const style = ctipEl('style',{id:'ctip-style'});
+  style.textContent = CT_CSS + '\n' + CT_CLAW_PREFIXES.map(p => '.ctip-claws [class^="cell"] img[src^="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAMAAABHPGVm'+p+'"]' ).join(',')+'{opacity:.08 !important;}';
+  (document.head || document.documentElement).append(style);
+}
+function ctipApplyPrefs() {
+  for (const [key,cls] of [['pulse','ctip-pulse'],['wreath','ctip-wreath'],['snowball_shooter','ctip-snowball'],['santa_clawz','ctip-claws']]) document.documentElement.classList.toggle(cls,ctipState.prefs[key]);
+  ctipHighlight();
+  const gameKey = {gameWordFixer:'word_fixer',gameHangman:'hangman',gameTypocalypse:'typoGame',gameGarlandAssemble:'garland'}[ctipState.game?.type];
+  if (gameKey && !ctipState.prefs[gameKey]) ctipStopGame();
+  ctipSyncBoards();ctipRenderGame();ctipResizeMap();ctipUpdateStatus();
+  ctipState.root?.querySelector('[data-action="map"]')?.setAttribute('aria-pressed',String(ctipState.prefs.expanded));
+}
+function ctipRoot() {
+  if (!document.body || ctipState.stopped) return;
+  const container = document.querySelector('#christmastownroot [class^="appCTContainer"], #christmastownroot, #ct-wrap, .ct-wrap');
+  if (!ctipState.root) {
+    const root = ctipEl('section',{id:'ctip-root','aria-label':'Christmas Town Helper'});
+    const bar = ctipEl('div',{class:'ctip-toolbar'},ctipEl('strong',{},'CT Helper · v'+CT_VERSION));
+    for (const [name,key] of [['Chest','chest'],['Hangman','hangman'],['Word Fixer','fixer'],['Guides','guides'],['Finds','finds'],['Settings','settings']]) bar.append(ctipButton(name,() => ctipOpenPanel(key),{'data-action':key}));
+    bar.append(ctipButton('Larger map',() => {
+      ctipState.prefs.expanded = !ctipState.prefs.expanded;ctipSavePrefs();ctipApplyPrefs();
+    },{'data-action':'map','aria-pressed':String(ctipState.prefs.expanded)}));
+    bar.append(ctipButton('Hide details',event => {
+      const hide = !root.querySelector('.ctip-nearby').hidden;
+      root.querySelector('.ctip-nearby').hidden = hide;
+      event.currentTarget.textContent = hide ? 'Show details' : 'Hide details';
+    }));
+    root.append(bar,ctipEl('div',{class:'ctip-status ctip-muted',role:'status'}),ctipEl('div',{class:'ctip-nearby'}),ctipEl('div',{class:'ctip-game',hidden:true,'aria-live':'polite'}));
+    ctipState.root = root;
+    ctipRenderNearby();ctipRenderGame();
+  }
+  const root = ctipState.root;
+  if (container && root.parentNode !== container) {
+    container.prepend(root);root.classList.remove('ctip-fallback');
+  } else if (!container && !root.isConnected) {
+    document.body.prepend(root);root.classList.add('ctip-fallback');
+  }
+  root.hidden = /mapeditor|parametereditor|mymaps/i.test(location.search+' '+location.hash);
+  ctipUpdateStatus();
+}
+function ctipUpdateStatus() {
+  if (!ctipState.root) return;
+  let status;
+  if (window.hardyScriptLoaded || document.querySelector('.hardyCTBox')) status = 'Earlier CT Helper detected. Disable it and reload to avoid conflicting changes.';
+  else if (!ctipActive()) status = 'Paused while this page is not active.';
+  else if (!ctipStorageOK) status = 'Storage unavailable: changes last only for this page session. Export a backup before closing.';
+  else if (ctipState.network?.stats.observed) status = 'Connected · '+ctipState.network.stats.lastTransport.toUpperCase()+' · spawn bonus '+ctipState.spawn+'% · speed bonus '+ctipState.speed+'%';
+  else status = 'Ready';
+  if (ctipState.nearbySource === 'icons') status += ' · Reading map icons · '+ctipState.nearby.length+' nearby';
+  if (ctipState.nearby.some(item => item.estimated)) status += ' · ≈ estimated position';
+  if (ctipState.mapMessage) status += ' · '+ctipState.mapMessage;
+  ctipText(ctipState.root.querySelector('.ctip-status'),status);
+}
+function ctipRenderNearby() {
+  const area = ctipState.root?.querySelector('.ctip-nearby');if (!area) return;
+  const signature = JSON.stringify([ctipState.nearbySource,ctipState.nearby]);
+  if (ctipState.nearbyRender === signature && area.childElementCount === 2) return;
+  ctipState.nearbyRender = signature;
+  area.replaceChildren();
+  for (const [label,isChest] of [['Nearby items / keys',false],['Nearby chests',true]]) {
+    const matching = ctipState.nearby.filter(x => Boolean(x.chest) === isChest);
+    const list = ctipEl('ul');
+    if (!matching.length) list.append(ctipEl('li',{class:'ctip-muted'},ctipState.nearbyKnown ? 'None nearby.' : 'Open a map to see nearby items.'));
+    for (const item of matching) {
+      const position = Number.isFinite(item.x) && Number.isFinite(item.y)
+        ? (item.estimated ? ' ≈ ' : ' at ')+item.x+', '+item.y : '';
+      list.append(ctipEl('li',{},item.name+position));
+    }
+    area.append(ctipEl('section',{},ctipEl('b',{},label),list));
+  }
+}
+function ctipOpenPanel(kind) {
+  const same = ctipState.panel?.dataset.kind === kind;
+  ctipClosePanel();if (same) return;
+  const titles = {chest:'Combination chest',hangman:'Hangman',fixer:'Word Fixer',guides:'Snow globe guides',finds:'Items found',settings:'Helper settings'};
+  const panel = ctipEl('section',{id:'ctip-panel','data-kind':kind,role:'dialog','aria-label':titles[kind]});
+  const head = ctipEl('div',{class:'ctip-head'});
+  head.append(ctipEl('div',{class:'ctip-drag',title:'Drag to move the panel'},titles[kind]),ctipButton('−',() => {
+    const compact = panel.classList.toggle('ctip-compact');
+    head.querySelector('[data-minimise]').setAttribute('aria-expanded',String(!compact));
+    ctipClampPanel();
+  },{'aria-label':'Collapse or expand panel','aria-expanded':'true','data-minimise':true}),ctipButton('×',ctipClosePanel,{'aria-label':'Close panel'}));
+  panel.append(head,ctipEl('div',{class:'ctip-body'}));document.body.append(panel);ctipState.panel = panel;
+  ctipState.panelCleanup = ctipDraggable(panel,head.querySelector('.ctip-drag'));
+  ({chest:ctipChestPanel,hangman:ctipHangmanPanel,fixer:ctipWordFixerPanel,guides:ctipGuidePanel,finds:ctipFindsPanel,settings:ctipSettingsPanel})[kind](panel.querySelector('.ctip-body'));
+  ctipClampPanel();head.querySelector('button').focus({preventScroll:true});
+}
+function ctipClosePanel() {
+  ctipState.wordPanelRefresh = null;
+  const kind = ctipState.panel?.dataset.kind;
+  ctipState.panelCleanup?.();ctipState.panelCleanup = null;
+  ctipState.panel?.remove();ctipState.panel = null;
+  if (kind) ctipState.root?.querySelector('[data-action="'+kind+'"]')?.focus({preventScroll:true});
+}
+function ctipViewport() {
+  const view = window.visualViewport;
+  return {x:view?.offsetLeft || 0,y:view?.offsetTop || 0,w:view?.width || innerWidth,h:view?.height || innerHeight};
+}
+function ctipClampPanel() {
+  const panel = ctipState.panel;if (!panel) return;
+  const view = ctipViewport();
+  panel.style.width = Math.max(0,Math.min(390,view.w-20))+'px';
+  panel.style.maxHeight = Math.max(90,view.h-20)+'px';
+  const r = panel.getBoundingClientRect();
+  const left = Math.max(view.x+10,Math.min(r.left,view.x+view.w-r.width-10));
+  const top = Math.max(view.y+10,Math.min(r.top,view.y+view.h-r.height-10));
+  panel.style.left = left+'px';panel.style.top = top+'px';panel.style.right = 'auto';
+}
+function ctipDraggable(panel,handle) {
+  let drag = null;
+  const down = event => {
+    if (event.button !== undefined && event.button !== 0) return;
+    const r = panel.getBoundingClientRect();drag = {id:event.pointerId,x:event.clientX,y:event.clientY,left:r.left,top:r.top};
+    try { handle.setPointerCapture(event.pointerId); } catch (_) {}
+    event.preventDefault();
+  };
+  const move = event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    panel.style.left = drag.left+event.clientX-drag.x+'px';panel.style.top = drag.top+event.clientY-drag.y+'px';panel.style.right = 'auto';ctipClampPanel();
+  };
+  const up = event => { if (drag?.id === event.pointerId) { drag = null;ctipClampPanel(); } };
+  handle.addEventListener('pointerdown',down);handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',up);handle.addEventListener('pointercancel',up);handle.addEventListener('lostpointercapture',up);
+  return () => { handle.removeEventListener('pointerdown',down);handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',up);handle.removeEventListener('pointercancel',up);handle.removeEventListener('lostpointercapture',up); };
+}
+function ctipRestoreChest() {
+  let candidates = CTPuzzles.chestCandidates();const valid = [];
+  const history = ctipRead(CT_PREFIX+'chest',[]);
+  if (Array.isArray(history)) for (const row of history.slice(0,4)) {
+    try {
+      const filtered = CTPuzzles.filterChest(candidates,row.guess,row.feedback);
+      if (!filtered.length) break;
+      valid.push({guess:String(row.guess),feedback:row.feedback.slice()});candidates = filtered;
+      if (row.feedback.every(colour => colour === 'green')) break;
+    } catch (_) { break; }
+  }
+  ctipState.chestHistory = valid;ctipState.chestCandidates = candidates;
+  ctipState.suggestion = CTPuzzles.suggestChest(candidates,valid) || '';
+}
+function ctipChestPanel(body) {
+  body.replaceChildren(ctipEl('p',{class:'ctip-muted'},'Use three different digits 1–9. The helper plans for four attempts. Enter each result exactly as the chest shows it; a win is not guaranteed.'));
+  const count = ctipEl('p',{'data-chest-count':true});
+  const suggestion = ctipButton('',() => {input.value = ctipState.suggestion;refresh();},{class:'ctip-suggestion','data-chest-suggestion':true});
+  const input = ctipEl('input',{type:'text',id:'ctip-chest-input',inputmode:'numeric',pattern:'[1-9]{3}',maxlength:3,autocomplete:'off',autocorrect:'off',spellcheck:'false','aria-label':'Three digits you tried in the chest'});
+  const feedbackBox = ctipEl('div',{class:'ctip-feedback'});
+  const names = {red:'Red · absent',orange:'Amber · wrong place',green:'Green · correct'};
+  const next = {red:'orange',orange:'green',green:'red'};
+  ctipState.feedback = [null,null,null];
+  const feedbackButtons = [0,1,2].map(index => {
+    const button = ctipButton('',() => {ctipState.feedback[index] = next[ctipState.feedback[index]] || 'red';refresh();},{'data-slot':index});feedbackBox.append(button);return button;
+  });
+  const message = ctipEl('p',{class:'ctip-notice',role:'status','data-chest-message':true});
+  const history = ctipEl('ol',{class:'ctip-history','aria-label':'Previous chest results'});
+  const check = ctipButton('Check result',() => {
+    try {
+      if (ctipState.chestHistory.length >= 4 || ctipState.chestHistory.at(-1)?.feedback.every(colour => colour === 'green')) return;
+      const guess = input.value;
+      const feedback = ctipState.feedback.slice();
+      const candidates = CTPuzzles.filterChest(ctipState.chestCandidates,guess,feedback);
+      if (!candidates.length) {ctipText(message,'That conflicts with the earlier results. Check the digits and colours, or use Undo. Your history has been kept.');return;}
+      ctipState.chestHistory.push({guess,feedback});ctipState.chestCandidates = candidates;
+      ctipState.suggestion = CTPuzzles.suggestChest(candidates,ctipState.chestHistory) || '';
+      ctipWrite(CT_PREFIX+'chest',ctipState.chestHistory);
+      input.value = '';ctipState.feedback = [null,null,null];
+      ctipText(message,feedback.every(x => x === 'green') ? 'Code confirmed. Use New chest before the next lock.' : 'Result recorded. Tap the suggestion to copy it into this helper.');
+      refresh();
+    } catch (error) {ctipText(message,error.message);}
+  },{class:'ctip-primary','data-chest-check':true});
+  const undo = ctipButton('Undo',() => {
+    const last = ctipState.chestHistory.pop();if (!last) return;
+    ctipWrite(CT_PREFIX+'chest',ctipState.chestHistory);ctipRestoreChest();
+    input.value = last.guess;ctipState.feedback = last.feedback.slice();ctipText(message,'Last result removed. Correct it and check again.');refresh();
+  },{'data-chest-undo':true});
+  const reset = ctipButton('New chest',() => {
+    ctipWrite(CT_PREFIX+'chest',[]);ctipRestoreChest();input.value = '';ctipState.feedback = [null,null,null];ctipText(message,'Ready for a new chest.');refresh();
+  });
+  function refresh() {
+    const solved = ctipState.chestHistory.at(-1)?.feedback.every(colour => colour === 'green');
+    const exhausted = ctipState.chestHistory.length >= 4;
+    ctipText(count,ctipState.chestCandidates.length+' possible codes · '+ctipState.chestHistory.length+'/4 results recorded');
+    ctipText(suggestion,solved ? 'Solved: '+ctipState.chestHistory.at(-1).guess.split('').join(' ') : exhausted ? 'Four attempts recorded' : (ctipState.chestCandidates.length === 1 ? 'Only code: ' : 'Try: ')+ctipState.suggestion.split('').join(' '));
+    suggestion.disabled = solved || exhausted || !ctipState.suggestion;
+    feedbackButtons.forEach((button,index) => {
+      const colour = ctipState.feedback[index];button.dataset.feedback = colour || 'unset';
+      ctipText(button,'Digit '+(input.value[index] || (index+1))+': '+(names[colour] || 'Choose colour'));
+      button.setAttribute('aria-label','Result for position '+(index+1)+': '+(names[colour] || 'not set')+'. Tap to change.');
+    });
+    check.disabled = solved || exhausted || !/^[1-9]{3}$/.test(input.value) || new Set(input.value).size !== 3 || ctipState.feedback.some(x => !x);
+    undo.disabled = !ctipState.chestHistory.length;
+    history.replaceChildren(...ctipState.chestHistory.map(row => ctipEl('li',{},row.guess.split('').map((digit,i) => ctipEl('span',{class:'ctip-chip','data-feedback':row.feedback[i],title:names[row.feedback[i]]},digit+' '+row.feedback[i][0].toUpperCase())))));
+  }
+  input.addEventListener('input',() => {input.value = input.value.replace(/[^1-9]/g,'').slice(0,3);ctipText(message,new Set(input.value).size !== input.value.length ? 'Use three different digits.' : '');refresh();});
+  input.addEventListener('keydown',event => {if (event.key === 'Enter' && !check.disabled) {event.preventDefault();check.click();}});
+  body.append(count,suggestion,ctipEl('label',{for:'ctip-chest-input'},'Digits tried in the game'),input,feedbackBox,ctipEl('p',{class:'ctip-muted'},'Tap each result to cycle: red → amber → green. All three must be set.'),message,check,ctipEl('div',{class:'ctip-row'},undo,reset),history);
+  refresh();
+}
+function ctipGuidePanel(body) {
+  body.append(ctipEl('p',{class:'ctip-muted'},'Links retained from your supplied script. Map availability and guide accuracy have not been rechecked.'));
+  const select = ctipEl('select',{'aria-label':'Snow globe and map'});
+  CT_GUIDES.forEach((g,index) => select.append(ctipEl('option',{value:index},g.globe+' — '+g.map)));
+  select.value = String(ctipState.prefs.guide);
+  const info = ctipEl('div');
+  const render = () => {
+    const g = CT_GUIDES[Number(select.value)];ctipState.prefs.guide = Number(select.value);ctipSavePrefs();info.replaceChildren();
+    if (g.note) info.append(ctipEl('p',{class:'ctip-notice'},g.note));
+    const links = ctipEl('div',{class:'ctip-guides'});
+    g.guides.forEach(guide => links.append(ctipEl('a',{href:guide.url,target:'_blank',rel:'noopener noreferrer',class:'ctip-link'},guide.name)));
+    if (!g.guides.length) links.append(ctipEl('p',{},'No guide was supplied for this globe.'));
+    info.append(links);
+    if (g.id) info.append(ctipEl('a',{href:'/christmas_town.php?q=joinToMapHUD&mapID='+encodeURIComponent(g.id),class:'ctip-link'},'Go to map'));
+  };
+  select.addEventListener('change',render);body.append(select,info);render();
+}
+function ctipFindsPanel(body) {
+  body.replaceChildren(ctipEl('p',{class:'ctip-muted'},'Local record for this browser. Counts use prizes seen while this page is active. Cached prices are estimates, not a live feed.'));
+  const entries = Object.entries(ctipState.finds.items).map(([id,item]) => {
+    const metadata = ctipState.prices[id];return {id,name:item.name || metadata?.name || 'Item '+id,count:item.count,value:metadata?.value};
+  }).sort((a,b) => ((b.value ?? -1)*b.count)-((a.value ?? -1)*a.count) || a.name.localeCompare(b.name));
+  let total = 0,pricedCount = 0,count = 0;
+  const table = ctipEl('table',{},ctipEl('thead',{},ctipEl('tr',{},['Item','Qty','Each (cached)','Total'].map(text => ctipEl('th',{},text)))));
+  const tbody = ctipEl('tbody');
+  for (const item of entries) {
+    count += item.count;const priced = Number.isFinite(item.value);
+    if (priced) {total += item.value*item.count;pricedCount += item.count;}
+    tbody.append(ctipEl('tr',{},ctipEl('td',{},item.name),ctipEl('td',{},item.count),ctipEl('td',{},priced?'$'+item.value.toLocaleString('en-GB'):'Unknown'),ctipEl('td',{},priced?'$'+(item.count*item.value).toLocaleString('en-GB'):'Unknown')));
+  }
+  table.append(tbody);
+  if (entries.length) body.append(ctipEl('div',{class:'ctip-table-wrap'},table),ctipEl('p',{},count+' items · '+pricedCount+' with cached prices'),ctipEl('p',{},'Known-price subtotal: $'+total.toLocaleString('en-GB')));
+  else body.append(ctipEl('p',{},'No items recorded yet.'));
+  const msg = ctipEl('p',{role:'status'});
+  const resetBox = ctipEl('div',{hidden:true},ctipEl('p',{class:'ctip-notice'},'Clear this browser’s recorded finds? Export a backup first if you need them.'));
+  resetBox.append(ctipButton('Clear finds',() => {ctipState.finds = {items:{},updatedAt:new Date().toISOString()};ctipWrite(CT_PREFIX+'finds',ctipState.finds);ctipFindsPanel(body);}),ctipButton('Keep finds',() => {resetBox.hidden = true;}));
+  body.append(ctipEl('div',{class:'ctip-row'},ctipButton('Export backup',ctipExport),ctipButton('Reset finds',() => {resetBox.hidden = false;})),resetBox,msg);
+}
+function ctipSettingsPanel(body) {
+  body.replaceChildren(ctipEl('p',{class:'ctip-muted'},'Changes apply immediately. Settings and finds stay in this browser.'));
+  for (const [key,label,colour] of CT_SETTING_DEFS) {
+    const input = ctipEl('input',{type:'checkbox','aria-label':label});input.checked = ctipState.prefs[key];
+    const labelID = 'ctip-pref-'+key;
+    input.id = labelID;
+    const row = ctipEl('div',{class:'ctip-setting'},input,ctipEl('label',{for:labelID},label));
+    if (colour) {
+      const picker = ctipEl('input',{type:'color',value:ctipState.prefs.colours[key],'aria-label':label+' colour'});
+      picker.addEventListener('input',() => {ctipState.prefs.colours[key] = picker.value;ctipSavePrefs();ctipApplyPrefs();});row.append(picker);
+    }
+    input.addEventListener('change',() => {
+      ctipState.prefs[key] = input.checked;ctipSavePrefs();ctipApplyPrefs();
+      if (key === 'expanded' || key === 'extraMask' || key === 'frame') ctipText(mapCheck,ctipMapCheck());
+      if (key === 'sound' && input.checked) ctipEnableAudio();
+    });body.append(row);
+  }
+  const mapCheck = ctipEl('p',{class:'ctip-muted',role:'status','data-map-check':true},ctipMapCheck());
+  body.append(ctipEl('p',{class:'ctip-muted'},'If a circle remains on the larger map, turn on Extra mask removal. Leave Mask the expanded map edges off for a clear view.'),mapCheck,
+    ctipButton('Check map layers',() => ctipText(mapCheck,ctipMapCheck())));
+  const soundStatus = ctipEl('p',{class:'ctip-muted',role:'status'});
+  body.append(ctipButton('Test / enable sound',() => {ctipEnableAudio().then(ok => ctipText(soundStatus,ok?'Sound ready for this page session.':'Audio was blocked. Tap again after returning to this tab.'));}),soundStatus);
+  const words = ctipEl('textarea',{rows:3,'aria-label':'Extra Christmas words, one per line'});words.value = ctipState.prefs.customWords.join('\n');
+  body.append(ctipEl('h4',{},'Add missing words'),ctipEl('p',{class:'ctip-muted'},'One word or phrase per line. Suggestions are limited to this dictionary.'),words,ctipButton('Save extra words',() => {
+    ctipState.prefs = ctipPrefs({...ctipState.prefs,customWords:words.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean)});
+    ctipSavePrefs();ctipText(soundStatus,ctipState.prefs.customWords.length+' extra words saved.');ctipRefreshWordGame();
+  }));
+  const file = ctipEl('input',{type:'file',accept:'.json,application/json','aria-label':'Import helper backup or item-price JSON'});
+  const importStatus = ctipEl('p',{role:'status'});
+  const pending = ctipEl('div');
+  file.addEventListener('change',async () => {
+    pending.replaceChildren();const selected = file.files?.[0];if (!selected) return;
+    try {
+      if (selected.size > 2000000) throw new Error('Choose a JSON file smaller than 2 MB.');
+      const data = JSON.parse(await selected.text());
+      if (data.format === 'ct-helper-ipad' && data.version === 1 && data.finds?.items && data.preferences) {
+        const finds = ctipFinds(data.finds);const prefs = ctipPrefs(data.preferences);
+        ctipText(importStatus,'Backup contains '+Object.keys(finds.items).length+' item types. Import replaces this browser’s helper settings and finds.');
+        pending.append(ctipButton('Replace from backup',() => {
+          ctipState.finds = finds;ctipState.prefs = prefs;ctipLoadPrices(data.prices || {});
+          ctipWrite(CT_PREFIX+'finds',finds);ctipSavePrefs();ctipWrite(CT_PREFIX+'prices',{items:ctipState.prices});
+          ctipApplyPrefs();ctipSettingsPanel(body);
+        }),ctipButton('Cancel import',() => {pending.replaceChildren();ctipText(importStatus,'Import cancelled.');}));
+      } else if (data.items && (Array.isArray(data.items) || typeof data.items === 'object')) {
+        const old = ctipState.prices;ctipLoadPrices(data);const parsed = ctipState.prices;ctipState.prices = old;
+        if (!Object.keys(parsed).length) throw new Error('No valid item prices were found.');
+        ctipText(importStatus,Object.keys(parsed).length+' cached prices ready to import.');
+        pending.append(ctipButton('Import these prices',() => {ctipState.prices = parsed;ctipWrite(CT_PREFIX+'prices',{items:parsed});pending.replaceChildren();ctipText(importStatus,'Prices imported. Values are labelled as cached.');}));
+      } else throw new Error('This is not a recognised helper backup or item-price file.');
+    } catch (error) {ctipText(importStatus,'Import failed: '+error.message);}
+  });
+  body.append(ctipEl('h4',{},'Backup and transfer'),ctipButton('Export settings and finds',ctipExport),ctipEl('p',{class:'ctip-muted'},'You can import the JSON backup into another browser. Chest history is kept locally but is not transferred.'),file,importStatus,pending);
+  const stats = ctipState.network?.stats;
+  body.append(ctipEl('p',{class:'ctip-muted'},'Nearby list · '+(ctipState.nearbySource || 'no map')+' · '+ctipState.nearby.length+' items · Map replies '+(stats?.mapReplies || 0)+' · Game replies '+(stats?.gameReplies || 0)+' · Skipped '+(stats?.skipped || 0)));
+  body.append(ctipEl('h4',{},'Status'),ctipEl('p',{class:'ctip-muted'},'Version '+CT_VERSION+' · fetch hook '+(stats?.fetchInstalled?'ready':'unavailable')+' · XHR hook '+(stats?.xhrInstalled?'ready':'unavailable')+' · responses seen '+(stats?.observed || 0)),ctipEl('p',{class:'ctip-muted'},ctipState.lastDiagnostic || 'No observer errors recorded.'),ctipButton('Reset panel position',() => {
+    if (!ctipState.panel) return;
+    ctipState.panel.style.left = Math.max(10,innerWidth-402)+'px';ctipState.panel.style.top = '12px';ctipClampPanel();
+  }));
+}
+function ctipExport() {
+  const data = {format:'ct-helper-ipad',version:1,scriptVersion:CT_VERSION,exportedAt:new Date().toISOString(),preferences:ctipState.prefs,finds:ctipState.finds,prices:{items:ctipState.prices}};
+  const blob = new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const link = ctipEl('a',{href:url,download:'Christmas_Town_Helper_Backup.json'});document.body.append(link);link.click();link.remove();setTimeout(() => URL.revokeObjectURL(url),30000);
+}
+async function ctipEnableAudio() {
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return false;
+    if (!ctipState.audio || ctipState.audio.state === 'closed') ctipState.audio = new AudioContext();
+    await ctipState.audio.resume();ctipState.audioReady = ctipState.audio.state === 'running';
+    if (ctipState.audioReady) ctipBeep();return ctipState.audioReady;
+  } catch (_) {ctipState.audioReady = false;return false;}
+}
+function ctipBeep() {
+  if (!ctipActive() || !ctipState.audioReady || ctipState.audio?.state !== 'running') return;
+  try {
+    const context = ctipState.audio,oscillator = context.createOscillator(),gain = context.createGain(),t = context.currentTime;
+    oscillator.type = 'sine';oscillator.frequency.setValueAtTime(880,t);gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(.06,t+.012);gain.gain.exponentialRampToValueAtTime(.001,t+.13);
+    oscillator.connect(gain);gain.connect(context.destination);oscillator.start(t);oscillator.stop(t+.15);oscillator.onended = () => {oscillator.disconnect();gain.disconnect();};
+  } catch (_) {}
+}
+function ctipMaybeAlert(items) {
+  const nowSet = new Set(items.filter(x => x.key && ctipState.prefs[x.key]).map(x => x.key+':'+x.x+','+x.y));
+  const isNew = [...nowSet].some(key => !ctipState.oldNearby.has(key));ctipState.oldNearby = nowSet;
+  if (isNew && ctipState.prefs.sound && Date.now()-ctipState.lastAlert >= 60000 && ctipState.audioReady) {ctipBeep();ctipState.lastAlert = Date.now();}
+}
+function ctipRecordPrizes(data,action) {
+  let prizes = [];
+  if (action === 'move' || action === 'initMap') {
+    // initMap can replay a previous trigger. Start recording awards after movement.
+    if (action === 'initMap') return;
+    const map = data.mapData;
+    if (!map) return;
+    if (Array.isArray(map.cellEvent?.prizes)) prizes = map.cellEvent.prizes;
+    const trigger = map.trigger;
+    if (typeof trigger?.message === 'string' && trigger.message.includes('You find') && trigger.item) {
+      let id = null;
+      try {id = new URL(trigger.item.image?.url,location.href).pathname.match(/\/images\/items\/(\d+)\//)?.[1];} catch (_) {}
+      // The same pickup can appear in both representations in one response.
+      if (id && !prizes.some(p => p?.category === 'tornItems' && String(p.type) === id)) prizes = [...prizes,{category:'tornItems',type:id,quantity:trigger.item.quantity ?? trigger.item.amount ?? 1,name:trigger.item.name}];
+    }
+  } else if (action === 'openChest' && data.status !== 'success') return;
+  else if (Array.isArray(data.prizes)) prizes = data.prizes;
+  let changed = false;
+  for (const prize of prizes) {
+    if (prize?.category !== 'tornItems') continue;
+    const id = String(prize.type ?? '');const quantity = Number(prize.quantity ?? prize.amount ?? prize.count ?? 1);
+    if (!/^\d{1,9}$/.test(id) || !Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 1000000) continue;
+    const item = ctipState.finds.items[id] || {count:0,name:''};
+    if (item.count+quantity > 1000000000) continue;
+    item.count += quantity;if (typeof prize.name === 'string') item.name = prize.name.slice(0,120);
+    ctipState.finds.items[id] = item;changed = true;
+  }
+  if (changed) {
+    ctipState.finds.updatedAt = new Date().toISOString();ctipWrite(CT_PREFIX+'finds',ctipState.finds);
+    if (ctipState.panel?.dataset.kind === 'finds') ctipFindsPanel(ctipState.panel.querySelector('.ctip-body'));
+  }
+}
+function ctipOnData(event) {
+  if (!ctipActive() || !event.data || typeof event.data !== 'object') return;
+  if (ctipState.seen.has(event.seq)) return;
+  ctipState.seen.add(event.seq);if (ctipState.seen.size > 300) ctipState.seen.delete(ctipState.seen.values().next().value);
+  const {request,action,seq} = event;
+  const inner = event.data.data;
+  const data = inner && typeof inner === 'object' && !Array.isArray(inner) &&
+    (inner.mapData || inner.progress || Array.isArray(inner.positions)) ? {...event.data,...inner} : event.data;
+  ctipRecordPrizes(data,action);
+  if (action === 'move' || action === 'initMap') {
+    if (seq < ctipState.mapSeq) return;ctipState.mapSeq = seq;
+    if (seq >= ctipState.gameSeq) {ctipState.gameSeq = seq;ctipStopGame();}
+    const map = data.mapData;
+    if (map && typeof map === 'object') {
+      if (Array.isArray(map.items)) {
+        const nearby = [];
+        for (const item of map.items) {
+          const rawX = item?.position?.x,rawY = item?.position?.y;
+          const coordinate = value => typeof value === 'number' || (typeof value === 'string' && value.trim() !== '');
+          if (!coordinate(rawX) || !coordinate(rawY)) continue;
+          const x = Number(rawX),y = Number(rawY);
+          if (!Number.isFinite(x) || !Number.isFinite(y) || typeof item?.image?.url !== 'string') continue;
+          const info = ctipDescribeImage(item.image.url);nearby.push({...info,x,y,chest:info.name.toLowerCase().includes('chest')});
+        }
+        if (nearby.length < map.items.length && document.querySelector('.items-layer .ct-item')) {
+          ctipState.iconSnapshot = null;ctipState.nearbySource = '';ctipHighlight();
+        } else ctipSaveNearby(nearby,'response');
+      }
+      if (Array.isArray(map.inventory)) {
+        ctipState.spawn = 0;ctipState.speed = 0;
+        for (const item of map.inventory) if (item?.category === 'ornaments' && Number.isFinite(Number(item.modifier))) {
+          if (item.modifierType === 'itemSpawn') ctipState.spawn += Number(item.modifier);
+          if (item.modifierType === 'speed') ctipState.speed += Number(item.modifier);
+        }
+      }
+    }
+  } else if (action === 'miniGameAction') {
+    if (seq < ctipState.mapSeq) return;
+    const hangmanInSameRound = ctipState.game?.type === 'gameHangman' &&
+      (!request?.gameType || request.gameType === 'gameHangman') && request?.action !== 'start' &&
+      seq >= ctipState.game.startSeq;
+    if (seq < ctipState.gameSeq && !hangmanInSameRound) return;
+    ctipState.gameSeq = Math.max(ctipState.gameSeq,seq);
+    ctipHandleGame(data,request,seq);
+  }
+  ctipScheduleRefresh();ctipUpdateStatus();
+}
+function ctipStopGame() {
+  ctipState.garlandController?.abort();ctipState.garlandController = null;ctipState.garlandToken++;
+  ctipState.game = null;ctipState.garlandHints = null;ctipClearGarland();ctipRenderGame();
+}
+function ctipHandleGame(data,request,seq) {
+  const inferred = typeof data.progress?.word === 'string' ? 'gameWordFixer'
+    : Array.isArray(data.progress?.words) ? 'gameHangman' : null;
+  const type = request?.gameType || data.gameType || inferred || ctipState.game?.type;
+  if (!type) return;
+  if (data.finished === true || data.mistakes >= 6 || (typeof data.message === 'string' && /^congratulations/i.test(data.message))) {ctipStopGame();return;}
+  const key = {gameWordFixer:'word_fixer',gameHangman:'hangman',gameTypocalypse:'typoGame',gameGarlandAssemble:'garland'}[type];
+  if (!key || !ctipState.prefs[key]) {ctipStopGame();return;}
+  if (request?.action === 'start' || ctipState.game?.type !== type) {
+    ctipStopGame();ctipState.game = {type,startSeq:seq,title:{gameWordFixer:'Word Fixer',gameHangman:'Hangman',gameTypocalypse:'Typocalypse',gameGarlandAssemble:'Garland Assemble'}[type],text:'Waiting for game data.',history:[],lengths:[],word:'',phrases:[]};
+  }
+  const game = ctipState.game;if (!game) return;
+  if (type === 'gameWordFixer') {
+    if (typeof data.progress?.word === 'string') game.word = data.progress.word.slice(0,80);
+    ctipRefreshWordGame();
+  } else if (type === 'gameHangman') {
+    const sizes = data.progress?.words;
+    if (Array.isArray(sizes) && sizes.length > 0 && sizes.length <= 12 && sizes.every(n => /^(?:[1-9]|[1-5][0-9]|60)$/.test(String(n)) && ['number','string'].includes(typeof n))) game.lengths = sizes.map(Number);
+    const letter = request?.result?.character ?? request?.['result[character]'] ?? request?.character ?? data.character;
+    const positions = data.positions ?? data.progress?.positions;
+    if (typeof letter === 'string' && /^[a-z]$/i.test(letter) && Array.isArray(positions) && positions.every(n => (typeof n === 'number' || typeof n === 'string') && /^\d{1,4}$/.test(String(n)))) {
+      const previous = game.history.find(h => h.letter === letter.toUpperCase());
+      if (!previous || seq >= previous.seq) {
+        game.history = game.history.filter(h => h.letter !== letter.toUpperCase());game.history.push({letter:letter.toUpperCase(),positions:positions.map(Number),seq});
+      }
+    } else if (letter != null) {
+      game.text = 'This Hangman response did not include recognised letter positions. Earlier clues are saved, but these suggestions cannot be updated.';
+      game.detail = '';ctipRenderGame();return;
+    }
+    ctipRefreshWordGame();
+  } else if (type === 'gameTypocalypse') ctipReadTyping();
+  else if (type === 'gameGarlandAssemble') {
+    const grid = data.tails && data.ends ? data : data.progress?.tails && data.progress?.ends ? data.progress : null;
+    if (grid) ctipSolveGarland(grid);
+    else if (request?.action === 'start') game.text = 'The game did not supply the expected grid. Play normally; no rotation hints were added.';
+  }
+  ctipRenderGame();ctipResizeMap();
+}
+function ctipRefreshWordGame() {
+  const game = ctipState.game;if (!game) return;
+  try {
+    if (game.type === 'gameWordFixer') {
+      game.text = ctipFixWord(game.word);
+    } else if (game.type === 'gameHangman') {
+      if (!game.lengths.length) {game.text = 'Tap Hangman on the toolbar to enter the blanks and revealed letters.';game.detail='';ctipRenderGame();return;}
+      Object.assign(game,ctipHangmanResult(game.lengths,game.history));
+    }
+  } catch (error) {game.text = 'Unable to interpret this round: '+error.message;game.detail = '';}
+  ctipRenderGame();
+}
+function ctipReadTyping() {
+  const game = ctipState.game;if (game?.type !== 'gameTypocalypse' || !ctipActive()) return;
+  const nodes = document.querySelectorAll('div[class^="game"] div[class^="board"] div[class^="gift"]');
+  game.phrases = [...nodes].map(node => node.textContent.trim()).filter(Boolean).map(text => text.slice(0,120)).reverse();
+  game.text = game.phrases.length ? 'Read the phrases below; type them in the game.' : 'Waiting for the word tiles to appear.';
+}
+function ctipRenderGame() {
+  const box = ctipState.root?.querySelector('.ctip-game');if (!box) return;
+  const game = ctipDisplayedGame();
+  ctipState.wordPanelRefresh?.();
+  const signature = game ? JSON.stringify([game.title,game.text,game.detail,game.phrases,game === ctipState.boardClue]) : '';
+  if (signature === ctipState.lastGameRender && box.hidden === !game) return;
+  ctipState.lastGameRender = signature;box.hidden = !game;box.replaceChildren();if (!game) return;
+  box.append(ctipEl('h4',{},game.title+' helper'+(game === ctipState.boardClue ? ' · Reading board' : '')));
+  if (game.detail) box.append(ctipEl('p',{class:'ctip-muted'},game.detail));
+  box.append(ctipEl('p',{},game.text || ''));
+  if (game.phrases?.length) box.append(ctipEl('div',{},game.phrases.map(phrase => ctipEl('span',{class:'ctip-phrase'},phrase))));
+}
+async function ctipSolveGarland(grid) {
+  ctipState.garlandController?.abort();const controller = new AbortController();ctipState.garlandController = controller;
+  const token = ++ctipState.garlandToken;
+  ctipState.garlandHints = null;ctipClearGarland();ctipState.game.grid = grid;ctipState.game.pausedGarland = false;ctipState.game.detail = '';ctipState.game.text = 'Finding rotations…';ctipRenderGame();
+  try {
+    const solution = await CTPuzzles.solveGarland(grid,{signal:controller.signal,budgetMs:1800});
+    if (controller.signal.aborted || token !== ctipState.garlandToken || !ctipActive() || ctipState.game?.type !== 'gameGarlandAssemble') return;
+    ctipState.garlandHints = solution.clicks.map(hint => ({...hint,remaining:hint.clicks}));
+    ctipState.game.text = solution.clicks.length ? 'Tap each marked tile the number shown, slowly. Hints count your taps; they do not submit moves.' : 'The supplied grid already has a matching arrangement.';
+    ctipState.game.detail = solution.clicks.length ? 'Rotation plan (row, column): '+solution.clicks.map(hint => '('+(hint.row+1)+', '+(hint.col+1)+') × '+hint.clicks).join('; ')+'. Clockwise taps.' : '';
+    ctipMarkGarland();ctipRenderGame();
+  } catch (error) {
+    if (controller.signal.aborted || token !== ctipState.garlandToken) return;
+    if (ctipState.game) {ctipState.game.text = 'No reliable rotation hints: '+error.message;ctipRenderGame();}
+  } finally {if (token === ctipState.garlandToken) ctipState.garlandController = null;}
+}
+function ctipClearGarland() {
+  document.querySelectorAll('[data-ctip-garland]').forEach(tile => tile.removeAttribute('data-ctip-garland'));
+  document.querySelectorAll('.ctip-garland-anchor').forEach(tile => tile.classList.remove('ctip-garland-anchor'));
+  document.querySelectorAll('.ctip-garland-badge').forEach(node => node.remove());
+}
+function ctipMarkGarland() {
+  if (!ctipState.garlandHints || !ctipActive()) return;
+  const rows = document.querySelectorAll('div[class^="ctMiniGameWrapper"] div[class^="fixedSizeBoard"] div[class^="tileRow"]');
+  if (rows.length !== 5) return;
+  for (let row = 0;row < 5;row++) {
+    const tiles = [...rows[row].children].filter(node => [...node.classList].some(cls => cls.startsWith('tile') && !cls.startsWith('tileRow')));
+    if (tiles.length !== 5) continue;
+    for (let col = 0;col < 5;col++) {
+      const tile = tiles[col],hint = ctipState.garlandHints.find(x => x.row === row && x.col === col);
+      const old = tile.querySelector('.ctip-garland-badge');
+      if (hint?.remaining > 0) {
+        if (getComputedStyle(tile).position === 'static') tile.classList.add('ctip-garland-anchor');
+        if (tile.getAttribute('data-ctip-garland') !== row+','+col) tile.setAttribute('data-ctip-garland',row+','+col);
+        if (old) ctipText(old,hint.remaining);
+        else tile.append(ctipEl('span',{class:'ctip-garland-badge','aria-hidden':'true'},hint.remaining));
+      } else {tile.removeAttribute('data-ctip-garland');old?.remove();}
+    }
+  }
+}
+function ctipGarlandClick(event) {
+  if (!event.isTrusted || !ctipActive()) return;
+  const tile = event.target instanceof Element ? event.target.closest('[data-ctip-garland]') : null;
+  if (!tile || !ctipState.garlandHints) return;
+  const [row,col] = tile.getAttribute('data-ctip-garland').split(',').map(Number);
+  const hint = ctipState.garlandHints.find(x => x.row === row && x.col === col);
+  if (hint && hint.remaining > 0) {hint.remaining--;ctipScheduleRefresh();}
+}
+function ctipIsMiniGame() {
+  const title = document.querySelector('.status-title')?.textContent?.toLowerCase() || '';
+  return Boolean(ctipState.game || ctipState.boardClue) || ['christmas wreath','gingerbread men','hangman','present pick','santa claws','santa clawz','snowball shooter','word fixer','garland assemble','spin the wheel','typocalypse','coupon exchange','gift shop','status area','pick your present'].some(name => title.includes(name));
+}
+const CT_OVERVIEW = '#ct-wrap .map-overview, .ct-wrap .map-overview';
+const CT_MAP_FACES = [
+  '.user-map', '#user-map', '.ct-user-wrap .user-map', '.user-map-container .user-map',
+  '.d .user-map-container .user-map', '#ct-wrap .user-map-container .user-map',
+  '#christmastownroot #ct-wrap .user-map', '#ct-wrap #user-map', '#christmastownroot #user-map'
+];
+const CT_MAP_SHELLS = ['.ct-user-wrap', '.user-map-container', '.map-overview', '#map'];
+const CT_COMPASS_GUARD = 'button,a,input,select,textarea,[tabindex],[onclick],[ontouchstart],[role="button"],[role="link"],[contenteditable],#map,#world,.user-map,#user-map,.map-overview,.ct-item,.ct-user,.items-layer,canvas';
+function ctipMapMaskCSS(extra) {
+  // Torn can give the same node both the wrap ID and the user-wrap class.
+  // Target the face directly, with more specific variants for theme rules.
+  const faces = CT_MAP_FACES.slice();
+  if (extra) {
+    for (const shell of CT_MAP_SHELLS) faces.push('#ct-wrap '+shell, '.ct-wrap '+shell, '#christmastownroot '+shell);
+  }
+  const pseudo = faces.flatMap(face => [face+'::before',face+'::after']).join(',\n');
+  let css = pseudo+'{content:none!important;display:none!important;background:none!important;box-shadow:none!important;pointer-events:none!important;}\n';
+  css += '.map-directions[data-ctip-compass],#ct-wrap .map-directions[data-ctip-compass]{display:none!important;}\n';
+  if (extra) {
+    // Only clear graphical effects on the viewing surface. Never hide a map
+    // container, change its pointer events, or clear the actual tile artwork.
+    css += CT_MAP_FACES.join(',')+'{background-image:none!important;box-shadow:none!important;-webkit-mask-image:none!important;mask-image:none!important;clip-path:none!important;}\n';
+  }
+  return css;
+}
+function ctipCompass(on) {
+  const compass = document.querySelectorAll('.map-directions,[data-ctip-compass]');
+  for (const node of compass) {
+    // Do not hide a directions widget that includes controls or the game itself.
+    const decorative = on && node.matches('.map-directions') &&
+      !node.matches(CT_COMPASS_GUARD) && !node.querySelector(CT_COMPASS_GUARD) &&
+      /^(?:north|south|east|west|[nsew\s↑→↓←↗↘↙↖])*$/i.test(node.textContent || '');
+    if (decorative) {
+      if (!node.hasAttribute('data-ctip-compass')) node.setAttribute('data-ctip-compass','');
+    } else node.removeAttribute('data-ctip-compass');
+  }
+}
+function ctipMapCheck() {
+  const mode = ctipState.expandedActive ? (ctipState.prefs.extraMask ? 'large + extra' : 'large') : 'normal';
+  const hosts = [...document.querySelectorAll('.user-map,#user-map,.ct-user-wrap,.user-map-container,.map-overview,#map,.map-directions')];
+  const painted = [];
+  for (const host of hosts) {
+    const name = ['.user-map','#user-map',...CT_MAP_SHELLS,'.map-directions'].find(key => host.matches(key));
+    const rect = host.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    for (const part of ['::before','::after']) {
+      const rule = getComputedStyle(host,part);
+      if (!rule || rule.display === 'none' || rule.visibility === 'hidden' || rule.opacity === '0' ||
+          !rule.content || rule.content === 'none' || rule.content === 'normal') continue;
+      painted.push(name+part+' '+rule.width+' × '+rule.height);
+    }
+    const rule = getComputedStyle(host);
+    if (rule.backgroundImage && rule.backgroundImage !== 'none') painted.push(name+' background');
+    if (rule.boxShadow && rule.boxShadow !== 'none') painted.push(name+' shadow');
+  }
+  return 'Map check · v'+CT_VERSION+' · '+mode+' · map faces '+hosts.filter(n => n.matches('.user-map,#user-map')).length+
+    ' · compass hidden '+document.querySelectorAll('[data-ctip-compass]').length+' · '+(painted.join(', ') || 'No visible decorations detected on checked layers.');
+}
+function ctipClearMap(message) {
+  const sheet = document.getElementById('ctip-map-style');
+  if (sheet?.textContent) sheet.textContent = '';
+  document.querySelectorAll('.ctip-map-frame').forEach(node => node.remove());
+  ctipCompass(false);
+  ctipState.mapNode = null;ctipState.mapWorld = null;
+  ctipState.expandedActive = false;ctipState.mapMessage = message;
+}
+function ctipResizeMap() {
+  if (!document.body) return;
+  const oldStyle = document.getElementById('ctip-map-style');
+  const overview = document.querySelector(CT_OVERVIEW);
+  const world = overview?.querySelector('#world');
+  const eligible = ctipState.prefs.expanded && !ctipIsMiniGame() && ctipActive();
+  if (!eligible || !overview || !world) {
+    ctipClearMap(eligible ? 'Larger map waiting for the map layout' : '');return;
+  }
+  // Clear the previous dimensions before measuring. This prevents successive
+  // redraws and iPad rotations from shifting the player away from the centre.
+  if (oldStyle?.textContent) oldStyle.textContent = '';
+  const box = overview.getBoundingClientRect(),worldStyle = getComputedStyle(world);
+  const left = parseFloat(worldStyle.left),top = parseFloat(worldStyle.top);
+  const parent = overview.closest('.content-wrapper') || overview.parentElement;
+  if (box.width <= 0 || box.height <= 0 || !Number.isFinite(left) || !Number.isFinite(top)) {
+    ctipClearMap('Waiting for the original map dimensions');return;
+  }
+  const width = Math.max(box.width,Math.min(784,innerWidth-24,parent?.clientWidth || innerWidth-24));
+  const height = Math.max(box.height,Math.min(600,Math.round((window.visualViewport?.height || innerHeight)*.62)));
+  const dx = (width-box.width)/2,dy = (height-box.height)/2;
+  const css = ctipMapMaskCSS(ctipState.prefs.extraMask)+
+    '#ct-wrap .user-map-container, .ct-wrap .user-map-container, #ct-wrap .map-overview, .ct-wrap .map-overview{width:'+width+'px !important;height:'+height+'px !important;}\n'+
+    '#ct-wrap,.ct-wrap{display:flex !important;flex-direction:column !important;}\n'+
+    '#ct-wrap .map-overview #world,.ct-wrap .map-overview #world{left:'+(left+dx)+'px !important;top:'+(top+dy)+'px !important;}';
+  const style = oldStyle || ctipEl('style',{id:'ctip-map-style'});style.textContent = css;if (!style.isConnected) (document.head || document.documentElement).append(style);
+  ctipCompass(true);
+  let frame = overview.querySelector('.ctip-map-frame');
+  if (ctipState.prefs.frame && (dx || dy)) {
+    if (!frame) {frame = ctipEl('div',{class:'ctip-map-frame','aria-hidden':'true'});overview.append(frame);}
+    frame.style.borderWidth = dy+'px '+dx+'px';
+  } else frame?.remove();
+  ctipState.mapNode = overview;ctipState.mapWorld = world;
+  ctipState.expandedActive = true;ctipState.mapMessage = '';
+}
+function ctipSyncMap() {
+  if (!ctipState.prefs.expanded && !ctipState.expandedActive) return;
+  if (!ctipState.prefs.expanded || ctipIsMiniGame()) {
+    if (ctipState.expandedActive) ctipClearMap('');
+    return;
+  }
+  const overview = document.querySelector(CT_OVERVIEW);
+  if (!ctipState.expandedActive || overview !== ctipState.mapNode ||
+      overview?.querySelector('#world') !== ctipState.mapWorld ||
+      !document.getElementById('ctip-map-style')?.textContent) ctipResizeMap();
+  else ctipCompass(true);
+}
+function ctipScheduleRefresh() {
+  if (ctipState.refreshTimer || !ctipActive()) return;
+  ctipState.refreshTimer = setTimeout(() => {
+    ctipState.refreshTimer = null;if (!ctipActive()) return;
+    ctipRoot();ctipHighlight();ctipReadTyping();ctipSyncBoards();ctipRenderGame();ctipMarkGarland();
+    ctipSyncMap();ctipUpdateStatus();
+  },100);
+}
+function ctipMutations(records) {
+  if (ctipState.started && !ctipState.stopped && ctipState.root && !ctipState.root.isConnected) {ctipScheduleRefresh();return;}
+  for (const record of records) {
+    const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+    if (record.attributeName === 'style' && !node?.matches('.items-layer .ct-item')) continue;
+    if (node?.closest('#ctip-root, #ctip-panel, .ctip-garland-badge, #ctip-style, #ctip-map-style')) continue;
+    const nodes = [...record.addedNodes,...record.removedNodes];
+    if (nodes.length && nodes.every(n => n.nodeType === 1 && (n.matches?.('#ctip-root,#ctip-panel,.ctip-garland-badge,.ctip-map-frame,#ctip-map-style') || n.closest?.('#ctip-root,#ctip-panel')))) continue;
+    ctipScheduleRefresh();break;
+  }
+}
+function ctipVisibility() {
+  if (!ctipActive()) {
+    clearTimeout(ctipState.refreshTimer);ctipState.refreshTimer = null;
+    if (ctipState.garlandController) {
+      ctipState.garlandController.abort();
+      if (ctipState.game?.type === 'gameGarlandAssemble') {ctipState.game.pausedGarland = true;ctipState.game.text = 'Solving paused until this page is active.';ctipRenderGame();}
+    }
+  } else {
+    if (ctipState.game?.pausedGarland && ctipState.game.grid) ctipSolveGarland(ctipState.game.grid);
+    ctipScheduleRefresh();ctipResizeMap();
+  }
+  ctipUpdateStatus();
+}
+function ctipResize() {
+  clearTimeout(ctipState.resizeTimer);ctipState.resizeTimer = setTimeout(() => {ctipClampPanel();if (ctipActive()) {ctipResizeMap();ctipUpdateStatus();}},160);
+}
+function ctipStartDOM() {
+  if (ctipState.stopped || ctipState.started || !document.body) return;ctipState.started = true;
+  ctipAddStyles();ctipRoot();ctipApplyPrefs();
+  ctipState.observer = new MutationObserver(ctipMutations);
+  ctipState.observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','fill','class','style','hidden','data-x','data-y','data-grid-x','data-grid-y','disabled','aria-disabled','aria-pressed']});
+  document.addEventListener('click',ctipGarlandClick,true);
+  document.addEventListener('visibilitychange',ctipVisibility);window.addEventListener('focus',ctipVisibility);window.addEventListener('blur',ctipVisibility);
+  window.addEventListener('resize',ctipResize);window.addEventListener('orientationchange',ctipResize);
+  window.visualViewport?.addEventListener('resize',ctipResize);window.visualViewport?.addEventListener('scroll',ctipClampPanel);
+  window.addEventListener('hashchange',ctipScheduleRefresh);
+  document.addEventListener('keydown',ctipKeydown);
+}
+function ctipKeydown(event) {if (event.key === 'Escape' && ctipState.panel) ctipClosePanel();}
+function ctipStop() {
+  ctipState.stopped = true;ctipState.network?.restore();ctipState.observer?.disconnect();
+  clearTimeout(ctipState.refreshTimer);clearTimeout(ctipState.resizeTimer);ctipStopGame();ctipClosePanel();ctipState.root?.remove();
+  ctipClearMap('');
+  for (const id of ['ctip-style','ctip-map-style']) document.getElementById(id)?.remove();
+  document.querySelectorAll('[data-ctip-highlight]').forEach(node => {node.removeAttribute('data-ctip-highlight');node.style.removeProperty('--ctip-highlight');});
+  for (const cls of ['ctip-pulse','ctip-wreath','ctip-snowball','ctip-claws']) document.documentElement.classList.remove(cls);
+  document.removeEventListener('click',ctipGarlandClick,true);document.removeEventListener('visibilitychange',ctipVisibility);document.removeEventListener('keydown',ctipKeydown);
+  window.removeEventListener('focus',ctipVisibility);window.removeEventListener('blur',ctipVisibility);window.removeEventListener('resize',ctipResize);window.removeEventListener('orientationchange',ctipResize);window.removeEventListener('hashchange',ctipScheduleRefresh);
+  window.visualViewport?.removeEventListener('resize',ctipResize);window.visualViewport?.removeEventListener('scroll',ctipClampPanel);
+  ctipState.audio?.close().catch(() => {});delete window.__CT_HELPER_IPAD_V4__;
+}
+ctipRestoreChest();
+ctipState.network = CTNetwork.attach({isActive:ctipActive,onData:ctipOnData,onDiagnostic:info => {ctipState.lastDiagnostic = info.message;}});
+window.__CT_HELPER_IPAD_V4__ = {version:CT_VERSION,stop:ctipStop,show:() => {ctipRoot();ctipState.root?.scrollIntoView({block:'nearest'});}};
+if (document.body) ctipStartDOM();
+else document.addEventListener('DOMContentLoaded',ctipStartDOM,{once:true});
+
+
+
+})();

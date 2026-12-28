@@ -7,7 +7,14 @@ Public source for Torn userscripts by **Snowmanyayo [4465060]**.
 | Script | Source | Documentation |
 | --- | --- | --- |
 | Torn - City Finds Enhanced | [city-finds-enhanced.user.js](city-finds-enhanced.user.js) | [User guide](docs/city-finds-enhanced/README.md) / [Updates](docs/city-finds-enhanced/UPDATES.md) |
+| Christmas Town Helper — iPad & PC | [christmas-town-helper.user.js](christmas-town-helper.user.js) | [User guide](docs/christmas-town-helper/README.md) / [Updates](docs/christmas-town-helper/UPDATES.md) |
 | Highlight Yourself Everywhere | [highlight-yourself-everywhere.user.js](highlight-yourself-everywhere.user.js) | Existing script; unchanged by the City Finds repository setup. |
+
+## Christmas Town Helper updates
+
+[Install or update from GitHub](https://raw.githubusercontent.com/R22helipilot/Torn-Snowmanyayo-userscripts/main/christmas-town-helper.user.js) · [Release checks](../../actions/workflows/christmas-town-check.yml) · [Greasy Fork setup](docs/christmas-town-helper/UPDATES.md)
+
+Use one installation per browser. The GitHub copy checks this repository for new versions. Greasy Fork installations use the listing's own update channel. The [MIT licence and original credits](docs/christmas-town-helper/LICENSE.txt) apply to this adaptation.
 
 ## City Finds Enhanced updates
 

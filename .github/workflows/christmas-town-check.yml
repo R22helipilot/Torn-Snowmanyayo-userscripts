@@ -1,0 +1,43 @@
+name: Check Christmas Town Helper
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'christmas-town-helper.user.js'
+      - 'docs/christmas-town-helper/**'
+      - 'tests/christmas-town-helper/**'
+      - 'tools/check-christmas-town.py'
+      - '.github/workflows/christmas-town-check.yml'
+  pull_request:
+    paths:
+      - 'christmas-town-helper.user.js'
+      - 'docs/christmas-town-helper/**'
+      - 'tests/christmas-town-helper/**'
+      - 'tools/check-christmas-town.py'
+      - '.github/workflows/christmas-town-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the release and comparison history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Use Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check the installable file
+        run: node --check christmas-town-helper.user.js
+      - name: Check metadata, update URLs and version progression
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: python3 tools/check-christmas-town.py --base "$BASE_SHA"
+      - name: Exercise the script on local fixtures
+        run: node --test tests/christmas-town-helper/*.test.cjs

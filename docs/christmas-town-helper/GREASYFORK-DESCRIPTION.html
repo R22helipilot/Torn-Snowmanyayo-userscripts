@@ -1,0 +1,36 @@
+<h2>Christmas Town Helper — iPad &amp; PC</h2>
+<div style="background-color: #173948; color: #f4fbff; border: 1px solid #43899b;">
+<p><strong>Spot a gift in the snow, work out a chest combination or get a hint for a word puzzle.</strong></p>
+<p>Open Christmas Town to see the toolbar. No API key is required. You move, collect items and play each game yourself.</p>
+</div>
+
+<h3>What appears on the map?</h3>
+<ul>
+<li><strong>Nearby items and chests.</strong> See gifts, keys and chest types in separate lists. If a game reply is unavailable, the helper reads the item icons already on the page. A position marked ≈ is an estimate. If it cannot read a position, it shows the name alone.</li>
+<li><strong>Highlights.</strong> Choose a colour for each type of item, Santa and other NPCs. Animation and sound are optional. Tap the sound test first on an iPad.</li>
+<li><strong>Larger map.</strong> This experimental view is off by default. If a circular overlay remains, try Extra mask removal in Settings. Switch Larger map off to restore the standard view.</li>
+<li><strong>Finds and guides.</strong> Review recorded pickups, export a backup or open snow globe walkthroughs. Prices depend on locally available data and may be out of date.</li>
+</ul>
+
+<h3>Stuck on a puzzle?</h3>
+<ul>
+<li><strong>Chest.</strong> Enter the combination you tried and the three colours Torn returned. The helper narrows down possible codes. It assumes three distinct digits from 1 to 9. A win within the attempt limit is not guaranteed.</li>
+<li><strong>Hangman.</strong> Try <code>5</code> for five blanks or <code>-ELL-</code> for a partially solved word. Enter incorrect guesses in Missed letters. The suggestions reflect the saved word list.</li>
+<li><strong>Word Fixer.</strong> Enter <code>FLE</code> to see <strong>ELF</strong>. Add missing words in Settings. Both word tools can read supported game layouts and accept manual clues.</li>
+<li><strong>Other games.</strong> Garland rotation hints, Typocalypse word display and optional visual adjustments for Wreath, Snowball Shooter and Santa Claws.</li>
+</ul>
+
+<h3>Getting started</h3>
+<p>Enable the script in a userscript manager, then reload <a href="https://www.torn.com/christmas_town.php">Christmas Town</a>. Keep just one CT helper enabled. If you previously pasted this edition into Tampermonkey, check the existing entry before accepting an update. The original Christmas Town Helper + is a separate script.</p>
+<p>Designed for Teak Browser with Tampermonkey on iPad and Edge with Tampermonkey on PC. The public build has been checked with simulated game data. Live layouts and browser permissions can affect automatic hints. For a missed round, tap <strong>Hangman</strong> or <strong>Word Fixer</strong> and enter the clues yourself.</p>
+
+<details>
+<summary><strong>How the helper uses data</strong></summary>
+<p>The helper reads visible map elements and observes selected Christmas Town replies while the page is active. It uses page-window access for this purpose. It keeps settings, finds, chest progress and imported prices in this browser’s Torn site storage. Other code on the same site may be able to read this storage. A backup is a local file. Keep it private.</p>
+<p>There is no analytics service, automatic collection, automatic answer submission or external code loader. Guides open Torn or YouTube when selected. Automatic script updates are handled by your userscript manager.</p>
+</details>
+
+<h3>Credits and feedback</h3>
+<p>Adapted by <strong>Snowmanyayo [4465060]</strong> from <a href="https://greasyfork.org/en/scripts/559603-christmas-town-helper">Christmas Town Helper +</a> v3.1.9 by Hardy [2131687], zstorm [2268511] and St_Evil [295065], under the MIT licence. The adaptation adds touch-friendly panels, local data handling, an icon-based nearby list, manual word tools and a revised puzzle solver.</p>
+<p>For help, use the Feedback tab. Include the toolbar version, browser, device and a description of what happened. Remove account details from screenshots. Please keep private backups out of public posts.</p>
+<p><small>Independent player tool. Review <a href="https://www.torn.com/forums.php?p=threads&amp;f=67&amp;t=16037108">Torn’s scripting rules</a> before use. No claim of staff approval is made.</small></p>
