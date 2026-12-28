@@ -17,7 +17,7 @@ A player-run helper for [Torn Christmas Town](https://www.torn.com/christmas_tow
 | Tool | How to use it |
 | --- | --- |
 | Nearby lists | Gifts and keys appear beside a separate chest list. The helper can read the map icons when replies are missing. The ≈ symbol marks a position inferred from a classic 30-pixel grid. A name alone means the position is unavailable. |
-| Chest | Submit your own guess in Torn, then record the three digits and their colours here. Undo a mistaken entry. Choose New chest to start again. The model assumes different digits from 1 to 9. |
+| Chest | Enter the digits in Torn. Check the helper’s recorded colours afterwards. If a result is missing, fill it in and tap **Check result**. **Undo** lets you correct a row. **New chest** clears the chest history. |
 | Hangman | Enter a length, a phrase such as `4 3`, or a pattern such as `-ELL-` plus any missed letters. The suggestions use the local dictionary. |
 | Word Fixer | Type scrambled letters. For example, `FLE` matches `ELF`. Both word panels have a Read game button which clears your manual input. |
 | Guides | Open a snow globe walkthrough or follow a map link. Guide destinations can change. |
@@ -27,6 +27,18 @@ A player-run helper for [Torn Christmas Town](https://www.torn.com/christmas_tow
 
 The script also offers Garland hints, a Typocalypse word list and optional visual adjustments for Wreath, Snowball Shooter and Santa Claws. Some helpers need a recognised game reply. Game layouts can change.
 
+## Combination chests
+
+The helper assumes three different digits from 1 to 9 and four attempts. It never turns the dials or presses Unlock. Tap either suggestion to copy the digits into the helper only.
+
+- **Possible code** fits every saved result, including the green positions. **Only code** means just one matches. **Final guess** means there is one try left and more than one possible answer.
+- **Clue only** tests other digits and uses one attempt. It cannot open the chest on that attempt. It can narrow down the choice for your next guess. The helper hides this option on the last turn.
+- **Fixed** shows what every remaining code has in common. A dash marks an unknown digit.
+
+When a supported game reply gives an unambiguous result for the next turn, the helper records it once. If the visible attempt counter runs ahead of the saved results, advice pauses. Enter missing turns in order. The helper can prefill digits and colours from supported layouts when just one result is missing. Check them against the game before saving, especially if the dials have moved. **Read chest** scans again. Use **Manual mode** to stop automatic reading and record the results yourself. Tap **Read game again** to resume. Keep a single Christmas Town tab open.
+
+For example, two results of red, green, red for `159` and `856` leave 12 possible codes with 5 in the middle. `253` is one possible answer. `234` is a clue. With two tries left, using that clue and then a compatible final guess covers 11 of the 12 possible codes under this model. Using `253` first covers 7. A win is never guaranteed.
+
 ## Access and privacy
 
 The script runs only on the www.torn.com Christmas Town page. It uses `unsafeWindow` to observe selected game requests and replies. The helper does not require an API key or send telemetry. It uses Torn's local browser storage, which may also be readable by other code on that site. Accounts sharing a browser profile may share these saved values. Backups contain settings, finds and price data, excluding chest history. Guides open external pages when selected.
@@ -34,6 +46,8 @@ The script runs only on the www.torn.com Christmas Town page. It uses `unsafeWin
 If automatic hints fail, open Settings and check the map and game reply counts. Try entering the letters in the toolbar. Include the version, device and browser in a report and redact personal information. Never attach a storage export to a public issue.
 
 ## Release history
+
+**4.0.5** separates possible chest answers from clue-only tests, detects missing turns on supported layouts and records validated game replies. Manual mode and Undo remain available. Tested with simulated replies, a visible-board fixture and all 504 model codes. Live Teak and Edge sessions remain unverified.
 
 **4.0.4** introduces the public GitHub update address, release checks and full attribution. It retains the v4.0.3 gameplay logic, script identity and storage keys. The release checks use simulated data. Actual game sessions, device-specific extension behaviour and a live manager upgrade remain unverified.
 

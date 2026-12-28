@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Christmas Town Helper — iPad & PC
 // @namespace    steve.ct.helper.ipad
-// @version      4.0.4
+// @version      4.0.5
 // @description  Torn Christmas Town map highlights, nearby items, chest and word hints, snow globe guides and local finds. Manual play, no API key.
 // @author       Snowmanyayo [4465060] (adaptation), Hardy [2131687], zstorm [2268511], St_Evil [295065] (original)
 // @license      MIT
@@ -131,7 +131,7 @@ const CTPuzzles = (() => {
 
     function suggestChest(candidates, history = [], options = {}) {
         if (!Array.isArray(candidates) || !Array.isArray(history)) throw new Error('Chest candidates and history must be lists.');
-        const { maxAttempts = 4 } = options;
+        const { maxAttempts = 4, candidatesOnly = false } = options;
         if (!Number.isInteger(maxAttempts) || maxAttempts < 1) throw new Error('The chest attempt limit must be a positive whole number.');
         const unique = Array.from(new Set(candidates.map(candidate => codeValue(candidate)))).sort();
         const attemptsLeft = maxAttempts - history.length;
@@ -139,7 +139,7 @@ const CTPuzzles = (() => {
         const used = new Set(history.map(entry => codeValue(typeof entry === 'string' ? entry : entry && entry.guess, 'Previous guess')));
         if (unique.length === ALL_CODES.length && used.size === 0) return '159';
         if (unique.length === 1 || attemptsLeft === 1) return unique.find(code => !used.has(code)) || null;
-        if (maxAttempts === 4 && history.length === 1 && unique.length > 2) {
+        if (!candidatesOnly && maxAttempts === 4 && history.length === 1 && unique.length > 2) {
             const firstGuess = Array.from(used)[0];
             const result = feedbackNumber(unique[0], firstGuess);
             const completeBranch = ALL_CODES.filter(code => feedbackNumber(code, firstGuess) === result);
@@ -151,7 +151,7 @@ const CTPuzzles = (() => {
                 return '123456789'.split('').filter(digit => !firstGuess.includes(digit)).slice(0, 3).join('');
             }
         }
-        const cacheKey = `${attemptsLeft}|${unique.join(',')}|${Array.from(used).sort().join(',')}`;
+        const cacheKey = `${candidatesOnly}|${attemptsLeft}|${unique.join(',')}|${Array.from(used).sort().join(',')}`;
         if (recommendationCache.has(cacheKey)) return recommendationCache.get(cacheKey);
         const table = getFeedbackTable();
         const remaining = unique.map(code => CODE_INDEX.get(code));
@@ -163,7 +163,7 @@ const CTPuzzles = (() => {
         let bestOutcomes = -1;
         for (let index = 0; index < ALL_CODES.length; index += 1) {
             const guess = ALL_CODES[index];
-            if (used.has(guess)) continue;
+            if (used.has(guess) || (candidatesOnly && !remainingSet.has(guess))) continue;
             const buckets = new Uint16Array(27);
             let worst = 0;
             for (const secret of remaining) {
@@ -197,6 +197,23 @@ const CTPuzzles = (() => {
         if (recommendationCache.size >= 512) recommendationCache.clear();
         recommendationCache.set(cacheKey, best);
         return best;
+    }
+
+    // Keep possible answers separate from deliberate information-only guesses.
+    // One remaining guess per feedback pattern is possible on the final turn.
+    function chestAdvice(candidates, history = []) {
+        const fixed = [0, 1, 2].map(i => candidates.length && candidates.every(code => code[i] === candidates[0][i])
+            ? candidates[0][i] : '–').join(' ');
+        const plan = suggestChest(candidates, history);
+        if (!plan || candidates.includes(plan)) return {candidate: plan, probe: null, fixed};
+        const candidate = suggestChest(candidates, history, {candidatesOnly: true});
+        const patterns = guess => new Set(candidates.map(secret => feedbackNumber(secret, guess))).size;
+        const direct = patterns(candidate);
+        const test = patterns(plan);
+        // With two moves left there is no reason to display an impossible code
+        // unless it improves final coverage. Earlier, favour a useful split.
+        const useful = test > direct || (history.length === 1 && test === direct && direct < candidates.length);
+        return {candidate, probe: useful ? plan : null, fixed, direct, test};
     }
 
     function normaliseWord(word) {
@@ -451,7 +468,7 @@ const CTPuzzles = (() => {
     }
 
     return Object.freeze({
-        chestCandidates, chestFeedback, filterChest, suggestChest,
+        chestCandidates, chestFeedback, filterChest, suggestChest, chestAdvice,
         matchAnagrams, hangmanCandidates, suggestLetters, solveGarland
     });
 })();
@@ -849,6 +866,11 @@ const CT_CSS = `#ctip-root, #ctip-panel { --ctip-bg:#172431;--ctip-card:#213342;
 #ctip-panel [data-feedback=orange] { background:#8a590b;color:#fff; }
 #ctip-panel [data-feedback=green] { background:#226738;color:#fff; }
 #ctip-panel .ctip-suggestion { width:100%;font-size:20px;font-weight:700;color:#b6f3cf;margin:8px 0; }
+#ctip-panel [data-chest-probe] { width:100%;color:#ffe39b;white-space:normal; }
+#ctip-panel [data-chest-check] { font-weight:bold; }
+#ctip-panel [data-chest-message]:empty, #ctip-panel [data-chest-sync]:empty { display:none; }
+#ctip-panel #ctip-chest-input { font-size:20px;letter-spacing:8px;font-weight:bold;text-align:center;padding:6px; }
+#ctip-panel [data-chest-read] { width:100%; }
 #ctip-panel .ctip-history { max-height:200px;overflow:auto;padding-left:24px; }
 #ctip-panel .ctip-history li { padding:5px 0; }
 #ctip-panel .ctip-chip { display:inline-block;min-width:30px;text-align:center;padding:5px 7px;border-radius:5px;margin-right:4px; }
@@ -1106,7 +1128,7 @@ function ctipWordToolsPanel(body,hangman) {
 }
 
 
-const CT_VERSION = '4.0.4';
+const CT_VERSION = '4.0.5';
 const CT_PREFIX = 'ctip:v4:';
 const CT_SETTING_DEFS = [
  ['items','Highlight items','#ffe779'],['gold_chest','Highlight gold chests','#ffe779'],
@@ -1168,6 +1190,7 @@ const ctipState = {
   observer:null,network:null,refreshTimer:null,resizeTimer:null,started:false,stopped:false,
   audio:null,audioReady:false,lastAlert:0,oldNearby:new Set(),lastDiagnostic:'',
   garlandController:null,garlandToken:0,garlandHints:null,mapNode:null,mapWorld:null,expandedActive:false,
+  chestPanelRefresh:null,chestReport:null,chestConflict:false,chestManual:false,chestAdvice:null,
   chestHistory:[],chestCandidates:CTPuzzles.chestCandidates(),suggestion:'159',feedback:[null,null,null],
   boardClue:null,manualWord:'',manualPattern:'',manualMisses:'',wordPanelRefresh:null,
   lastStatus:'',lastGameRender:'',mapMessage:'',panelCleanup:null
@@ -1369,6 +1392,7 @@ function ctipOpenPanel(kind) {
   ctipClampPanel();head.querySelector('button').focus({preventScroll:true});
 }
 function ctipClosePanel() {
+  ctipState.chestPanelRefresh = null;
   ctipState.wordPanelRefresh = null;
   const kind = ctipState.panel?.dataset.kind;
   ctipState.panelCleanup?.();ctipState.panelCleanup = null;
@@ -1417,64 +1441,242 @@ function ctipRestoreChest() {
     } catch (_) { break; }
   }
   ctipState.chestHistory = valid;ctipState.chestCandidates = candidates;
-  ctipState.suggestion = CTPuzzles.suggestChest(candidates,valid) || '';
+  ctipState.chestAdvice = CTPuzzles.chestAdvice(candidates,valid);
+  ctipState.suggestion = ctipState.chestAdvice.candidate || '';
+}
+// Read only displayed dials and feedback in a recognisable chest. Turning a
+// dial can change a visible digit, so a screen reading always needs review.
+function ctipReadChestBoard(doc = document) {
+  const {select,read,innermost} = ctipBoardView(doc);
+  const counter = /\b([0-4])\s*attempts?\s+(?:remaining|left)\b/i;
+  const areas = select(doc,'.status-area-container, [class*="combinationChest" i], [class*="ctMiniGameWrapper"]');
+  const matches = innermost(areas.filter(area => {
+    const text = read(area).replace(/\s+/g,' ');
+    return counter.test(text) && (/combination.{0,50}chest/i.test(text) ||
+      (/\bunlock\b/i.test(text) && select(area,'.swiper-slide-active').length === 3));
+  }));
+  if (matches.length !== 1) return null;
+  const area = matches[0];
+  const counts = read(area).match(/\b[0-4]\s*attempts?\s+(?:remaining|left)\b/gi);
+  if (counts?.length !== 1) return null;
+  const used = 4 - Number(counts[0].match(counter)[1]);
+  const ordered = query => select(area,query).sort((a,b) =>
+    (a.getBoundingClientRect?.().left || 0) - (b.getBoundingClientRect?.().left || 0));
+  const digits = ordered('.swiper-slide-active').map(read);
+  const guess = digits.length === 3 && digits.every(d => /^[1-9]$/.test(d)) && new Set(digits).size === 3
+    ? digits.join('') : '';
+  const feedback = ordered('[class*="overlay___"], .overlay').map(el => {
+    const classes = String(el.className).split(/\s+/).map(name => name.split('___')[0].toLowerCase());
+    const hits = ['wrong','exist','correct'].filter(key => classes.includes(key));
+    return hits.length === 1 ? ({wrong:'red',exist:'orange',correct:'green'})[hits[0]] : null;
+  });
+  return {used,guess:used ? guess : '',feedback:used && guess && feedback.length === 3 && feedback.every(Boolean) ? feedback : null};
+}
+function ctipSaveChestRow(guess,feedback) {
+  const rows = ctipState.chestHistory;
+  if (rows.length >= 4 || rows.at(-1)?.feedback.every(x => x === 'green')) return false;
+  const candidates = CTPuzzles.filterChest(ctipState.chestCandidates,guess,feedback);
+  if (!candidates.length) return false;
+  ctipWrite(CT_PREFIX+'chest',[...rows,{guess,feedback:feedback.slice()}]);
+  ctipRestoreChest();
+  return true;
+}
+// A submitted result can be recorded even with the panel closed. Require an
+// explicit, sequential attempt number, never infer a submission from a tap.
+function ctipObserveChest(request,data) {
+  if (request.action === 'start') {
+    ctipState.chestReport = null;
+    if (!ctipState.chestManual && ctipState.chestHistory.length && data.attempt !== ctipState.chestHistory.length) {
+      ctipState.chestConflict = true;
+    }
+    return;
+  }
+  if (request.action !== 'complete' || ctipState.chestManual || data.error || data.status === 'error') return;
+  const raw = request.result?.combination;
+  const digits = typeof raw === 'string' ? raw.split('') : raw;
+  const used = data.attempt;
+  if (!Number.isInteger(used) || used < 1 || used > 4 || !Array.isArray(digits) || digits.length !== 3 ||
+      !digits.every(d => ['number','string'].includes(typeof d) && /^[1-9]$/.test(String(d)))) return;
+  const guess = digits.join('');
+  if (new Set(guess).size !== 3) return;
+  const check = data.success === true ? [2,2,2] : data.check;
+  if (!Array.isArray(check) || check.length !== 3 || !check.every(n => [0,1,2].includes(n)) ||
+      (data.success === false && check.every(n => n === 2))) return;
+  const feedback = check.map(n => ['red','orange','green'][n]);
+  const last = ctipState.chestReport;
+  if (last && last.used === used && last.guess === guess && last.feedback.join() === feedback.join()) return;
+  ctipState.chestReport = {used,guess,feedback};
+  const prior = ctipState.chestHistory[used-1];
+  if (prior && (prior.guess !== guess || prior.feedback.join() !== feedback.join())) ctipState.chestConflict = true;
+  const recorded = !ctipState.chestConflict && used === ctipState.chestHistory.length + 1 && ctipSaveChestRow(guess,feedback);
+  ctipState.chestPanelRefresh?.(recorded ? guess : '');
 }
 function ctipChestPanel(body) {
-  body.replaceChildren(ctipEl('p',{class:'ctip-muted'},'Use three different digits 1–9. The helper plans for four attempts. Enter each result exactly as the chest shows it; a win is not guaranteed.'));
+  const state = ctipState;
+  let board = null, signature = '', edited = false, previous = '';
+  let copiedAt = null, filledAt = null;
   const count = ctipEl('p',{'data-chest-count':true});
-  const suggestion = ctipButton('',() => {input.value = ctipState.suggestion;refresh();},{class:'ctip-suggestion','data-chest-suggestion':true});
-  const input = ctipEl('input',{type:'text',id:'ctip-chest-input',inputmode:'numeric',pattern:'[1-9]{3}',maxlength:3,autocomplete:'off',autocorrect:'off',spellcheck:'false','aria-label':'Three digits you tried in the chest'});
+  const sync = ctipEl('p',{class:'ctip-notice',role:'status','data-chest-sync':true});
+  const fixed = ctipEl('p',{class:'ctip-success','data-chest-fixed':true});
+  const suggestion = ctipButton('',() => copy(state.suggestion),{class:'ctip-suggestion','data-chest-suggestion':true});
+  const probe = ctipButton('',() => copy(state.chestAdvice.probe),{'data-chest-probe':true});
+  const explanation = ctipEl('p',{class:'ctip-muted','data-chest-explain':true});
+  const input = ctipEl('input',{type:'text',id:'ctip-chest-input',inputmode:'numeric',pattern:'[1-9]{3}',maxlength:3,autocomplete:'off',autocorrect:'off',spellcheck:'false','aria-label':'Three digits actually tried in Torn'});
   const feedbackBox = ctipEl('div',{class:'ctip-feedback'});
-  const names = {red:'Red · absent',orange:'Amber · wrong place',green:'Green · correct'};
+  const names = {red:'Red',orange:'Amber',green:'Green'};
   const next = {red:'orange',orange:'green',green:'red'};
-  ctipState.feedback = [null,null,null];
-  const feedbackButtons = [0,1,2].map(index => {
-    const button = ctipButton('',() => {ctipState.feedback[index] = next[ctipState.feedback[index]] || 'red';refresh();},{'data-slot':index});feedbackBox.append(button);return button;
+  const position = ['Left','Middle','Right'];
+  state.feedback = [null,null,null];
+  const feedbackButtons = position.map((label,i) => {
+    const button = ctipButton('',() => {
+      edited = true;state.feedback[i] = next[state.feedback[i]] || 'red';ctipText(message,'');refresh();
+    },{'data-slot':i});
+    feedbackBox.append(button);return button;
   });
   const message = ctipEl('p',{class:'ctip-notice',role:'status','data-chest-message':true});
   const history = ctipEl('ol',{class:'ctip-history','aria-label':'Previous chest results'});
   const check = ctipButton('Check result',() => {
+    if (check.disabled) return;
     try {
-      if (ctipState.chestHistory.length >= 4 || ctipState.chestHistory.at(-1)?.feedback.every(colour => colour === 'green')) return;
       const guess = input.value;
-      const feedback = ctipState.feedback.slice();
-      const candidates = CTPuzzles.filterChest(ctipState.chestCandidates,guess,feedback);
-      if (!candidates.length) {ctipText(message,'That conflicts with the earlier results. Check the digits and colours, or use Undo. Your history has been kept.');return;}
-      ctipState.chestHistory.push({guess,feedback});ctipState.chestCandidates = candidates;
-      ctipState.suggestion = CTPuzzles.suggestChest(candidates,ctipState.chestHistory) || '';
-      ctipWrite(CT_PREFIX+'chest',ctipState.chestHistory);
-      input.value = '';ctipState.feedback = [null,null,null];
-      ctipText(message,feedback.every(x => x === 'green') ? 'Code confirmed. Use New chest before the next lock.' : 'Result recorded. Tap the suggestion to copy it into this helper.');
-      refresh();
+      if (!ctipSaveChestRow(guess,state.feedback)) {
+        ctipText(message,'That conflicts with earlier results. Check the digits and colours or tap Undo. Your history is unchanged.');return;
+      }
+      clearDraft();
+      ctipText(message,'Saved '+guess+'.');
+      update();
     } catch (error) {ctipText(message,error.message);}
   },{class:'ctip-primary','data-chest-check':true});
   const undo = ctipButton('Undo',() => {
-    const last = ctipState.chestHistory.pop();if (!last) return;
-    ctipWrite(CT_PREFIX+'chest',ctipState.chestHistory);ctipRestoreChest();
-    input.value = last.guess;ctipState.feedback = last.feedback.slice();ctipText(message,'Last result removed. Correct it and check again.');refresh();
+    const last = state.chestHistory.at(-1);if (!last) return;
+    ctipWrite(CT_PREFIX+'chest',state.chestHistory.slice(0,-1));ctipRestoreChest();
+    if (state.chestReport?.used === state.chestHistory.length+1) state.chestConflict = false;
+    setDraft(last.guess,last.feedback);edited = true;copiedAt = filledAt = null;
+    ctipText(message,'Last result removed. Correct it and tap Check result.');update();
   },{'data-chest-undo':true});
   const reset = ctipButton('New chest',() => {
-    ctipWrite(CT_PREFIX+'chest',[]);ctipRestoreChest();input.value = '';ctipState.feedback = [null,null,null];ctipText(message,'Ready for a new chest.');refresh();
-  });
-  function refresh() {
-    const solved = ctipState.chestHistory.at(-1)?.feedback.every(colour => colour === 'green');
-    const exhausted = ctipState.chestHistory.length >= 4;
-    ctipText(count,ctipState.chestCandidates.length+' possible codes · '+ctipState.chestHistory.length+'/4 results recorded');
-    ctipText(suggestion,solved ? 'Solved: '+ctipState.chestHistory.at(-1).guess.split('').join(' ') : exhausted ? 'Four attempts recorded' : (ctipState.chestCandidates.length === 1 ? 'Only code: ' : 'Try: ')+ctipState.suggestion.split('').join(' '));
-    suggestion.disabled = solved || exhausted || !ctipState.suggestion;
-    feedbackButtons.forEach((button,index) => {
-      const colour = ctipState.feedback[index];button.dataset.feedback = colour || 'unset';
-      ctipText(button,'Digit '+(input.value[index] || (index+1))+': '+(names[colour] || 'Choose colour'));
-      button.setAttribute('aria-label','Result for position '+(index+1)+': '+(names[colour] || 'not set')+'. Tap to change.');
-    });
-    check.disabled = solved || exhausted || !/^[1-9]{3}$/.test(input.value) || new Set(input.value).size !== 3 || ctipState.feedback.some(x => !x);
-    undo.disabled = !ctipState.chestHistory.length;
-    history.replaceChildren(...ctipState.chestHistory.map(row => ctipEl('li',{},row.guess.split('').map((digit,i) => ctipEl('span',{class:'ctip-chip','data-feedback':row.feedback[i],title:names[row.feedback[i]]},digit+' '+row.feedback[i][0].toUpperCase())))));
+    ctipWrite(CT_PREFIX+'chest',[]);ctipRestoreChest();
+    if (!state.chestConflict) state.chestReport = null;
+    state.chestConflict = false;
+    clearDraft();ctipText(message,'Chest history cleared.');update();
+  },{'data-chest-reset':true});
+  const manual = ctipButton('',() => {
+    state.chestManual = !state.chestManual;
+    if (state.chestManual) {state.chestReport = null;state.chestConflict = false;}
+    ctipText(message,state.chestManual ? 'Enter each result yourself, in order.' : 'Game reading enabled.');update();
+  },{'data-chest-manual':true});
+  const reread = ctipButton('Read chest',() => {
+    update();
+    if (!board?.guess || board.used !== state.chestHistory.length+1) {
+      ctipText(message,'No single missing result could be read. Enter it by hand.');return;
+    }
+    clearDraft();update();
+  },{'data-chest-read':true});
+  function setDraft(guess,feedback) {
+    previous = input.value = guess;
+    state.feedback = feedback ? feedback.slice() : position.map((_,i) =>
+      guess[i] && state.chestHistory.some(row => row.guess[i] === guess[i] && row.feedback[i] === 'green') ? 'green' : null);
   }
-  input.addEventListener('input',() => {input.value = input.value.replace(/[^1-9]/g,'').slice(0,3);ctipText(message,new Set(input.value).size !== input.value.length ? 'Use three different digits.' : '');refresh();});
+  function clearDraft() {setDraft('');edited = false;copiedAt = filledAt = null;}
+  function copy(code) {
+    if (!code) return;
+    edited = false;copiedAt = state.chestHistory.length;filledAt = null;setDraft(code);
+    ctipText(message,'Copied here only. Try the digits in Torn first, then record its colours.');refresh();
+  }
+  function refresh() {
+    const rows = state.chestHistory, total = state.chestCandidates.length, last = rows.at(-1);
+    const solved = last?.feedback.every(colour => colour === 'green');
+    const used = board?.used ?? rows.length;
+    const gap = used - rows.length;
+    const finished = solved || rows.length >= 4;
+    const mismatch = state.chestConflict;
+    const canSuggest = !finished && gap === 0 && !mismatch && state.suggestion;
+    const remaining = 4-used;
+    const label = state.chestManual ? 'Manual' : board || state.chestReport?.used === rows.length ? 'Torn' : 'Helper';
+    ctipText(count,label+' · '+remaining+' attempt'+(remaining===1?'':'s')+' left · '+rows.length+'/4 recorded');
+    let warning = '';
+    if (mismatch) warning = 'This chest may differ from your saved history. Tap New chest to start fresh or Manual mode to keep it.';
+    else if (gap < 0) warning = 'Torn shows fewer tries used. If this is a different chest, tap New chest.';
+    else if (gap > 0) warning = gap+' result'+(gap===1?'':'s')+' missing. Record attempt '+(rows.length+1)+' before trying again.';
+    else if (solved) warning = 'Opened with '+last.guess+'. Tap New chest for the next lock.';
+    else if (finished) warning = 'Four attempts used. Tap New chest for the next lock.';
+    ctipText(sync,warning);
+    const advice = state.chestAdvice;
+    fixed.hidden = !canSuggest;
+    ctipText(fixed,canSuggest ? total+' possible code'+(total===1?'':'s')+(advice.fixed==='– – –'?'':' · Fixed '+advice.fixed) : '');
+    suggestion.hidden = suggestion.disabled = !canSuggest;
+    const title = total===1 ? 'Only code' : remaining===1 ? 'Final guess' : 'Possible code';
+    ctipText(suggestion,canSuggest ? title+' · '+state.suggestion.split('').join(' ') : '');
+    const showTest = canSuggest && advice.probe && remaining > 1;
+    probe.hidden = probe.disabled = explanation.hidden = !showTest;
+    ctipText(probe,showTest ? 'Clue only · '+advice.probe.split('').join(' ') : '');
+    ctipText(explanation,!showTest ? '' : 'The clue uses a try and cannot open this chest. '+
+      (remaining === 2 ? 'Including the final guess, it covers '+advice.test+' of '+total+' codes versus '+advice.direct+' for '+state.suggestion+'.'
+       : 'It tests three other digits. Keep the green positions for the answer.'));
+    feedbackButtons.forEach((button,i) => {
+      const colour = state.feedback[i];button.dataset.feedback = colour || 'unset';
+      ctipText(button,(input.value[i] || position[i])+' · '+(names[colour] || 'Set colour'));
+      button.setAttribute('aria-label',position[i]+' '+(input.value[i] || '')+' · '+(names[colour] || 'not set')+'. Tap to change.');
+      button.disabled = finished;
+    });
+    input.disabled = finished;
+    check.disabled = finished || mismatch || (board !== null && gap <= 0) || !/^[1-9]{3}$/.test(input.value) ||
+      new Set(input.value).size !== 3 || state.feedback.some(x => !x);
+    check.hidden = Boolean(finished);
+    ctipText(check,board && gap <= 0 ? 'Awaiting result' : 'Check result');
+    undo.disabled = !rows.length;
+    reread.hidden = state.chestManual || mismatch || gap !== 1;
+    ctipText(manual,state.chestManual ? 'Read game again' : 'Manual mode');
+    manual.setAttribute('aria-pressed',String(state.chestManual));
+    history.replaceChildren(...rows.map(row => ctipEl('li',{},row.guess.split('').map((digit,i) =>
+      ctipEl('span',{class:'ctip-chip','data-feedback':row.feedback[i],title:names[row.feedback[i]]},digit+' '+names[row.feedback[i]][0])))));
+  }
+  function update(recorded = '',onlyChange = false) {
+    const visible = state.chestManual ? null : ctipReadChestBoard();
+    // A previous reply supplies missing results. It is not a live counter:
+    // if no board can be read, the next result can still be entered by hand.
+    const report = !state.chestManual && state.chestReport?.used >= state.chestHistory.length
+      ? state.chestReport : null;
+    if (visible?.used === 0 && state.chestHistory.length && !report) state.chestConflict = true;
+    // The visible counter takes precedence once it is rendered. Ignore a
+    // transient old counter immediately after a confirmed reply.
+    let current = visible;
+    if (report && (recorded || visible?.used === report.used || (!visible && report.used > state.chestHistory.length))) {
+      current = report;
+    }
+    if (!visible && current?.used === state.chestHistory.length) current = null;
+    const key = JSON.stringify([current,state.chestManual,state.chestConflict,state.chestHistory.length]);
+    if (onlyChange && key === signature && !recorded) return;
+    signature = key;board = current;
+    if (recorded) {
+      clearDraft();ctipText(message,'Recorded '+recorded+' from Torn. Check the colours below.');
+    }
+    if (!edited && !state.chestConflict && board && board.used === state.chestHistory.length+1 && board.guess) {
+      // Freeze this reading while the player moves the dials for their next
+      // guess. A fresh reply can replace the draft. Hand edits always win.
+      if (filledAt !== board.used || board === report || (input.value === board.guess && board.feedback && state.feedback.some(x => !x))) {
+        setDraft(board.guess,board.feedback);copiedAt = null;filledAt = board.used;
+        ctipText(message,'Check these digits and colours against Torn before saving.');
+      }
+    } else if (!edited && input.value && copiedAt === null && filledAt !== board?.used) {
+      clearDraft();ctipText(message,'');
+    }
+    refresh();
+  }
+  input.addEventListener('input',() => {
+    edited = true;
+    const digits = input.value.replace(/[^1-9]/g,'').slice(0,3);
+    const keep = state.feedback.slice(), old = previous;
+    setDraft(digits);
+    state.feedback = state.feedback.map((value,i) => digits[i] && digits[i] === old[i] ? keep[i] : value);
+    ctipText(message,new Set(digits).size !== digits.length ? 'Use three different digits.' : '');refresh();
+  });
   input.addEventListener('keydown',event => {if (event.key === 'Enter' && !check.disabled) {event.preventDefault();check.click();}});
-  body.append(count,suggestion,ctipEl('label',{for:'ctip-chest-input'},'Digits tried in the game'),input,feedbackBox,ctipEl('p',{class:'ctip-muted'},'Tap each result to cycle: red → amber → green. All three must be set.'),message,check,ctipEl('div',{class:'ctip-row'},undo,reset),history);
-  refresh();
+  body.replaceChildren(count,sync,fixed,suggestion,probe,explanation,ctipEl('label',{for:'ctip-chest-input'},'Digits tried in Torn'),input,
+    feedbackBox,ctipEl('p',{class:'ctip-muted'},'Tap a colour to change it. Red is absent, amber is misplaced and green is correct.'),
+    message,ctipEl('div',{class:'ctip-row'},check,manual),reread,ctipEl('div',{class:'ctip-row'},undo,reset),history);
+  state.chestPanelRefresh = recorded => update(recorded,true);
+  update();
 }
 function ctipGuidePanel(body) {
   body.append(ctipEl('p',{class:'ctip-muted'},'Links retained from your supplied script. Map availability and guide accuracy have not been rechecked.'));
@@ -1644,7 +1846,7 @@ function ctipOnData(event) {
   ctipRecordPrizes(data,action);
   if (action === 'move' || action === 'initMap') {
     if (seq < ctipState.mapSeq) return;ctipState.mapSeq = seq;
-    if (seq >= ctipState.gameSeq) {ctipState.gameSeq = seq;ctipStopGame();}
+    if (seq >= ctipState.gameSeq) {ctipState.gameSeq = seq;ctipState.chestReport = null;ctipStopGame();}
     const map = data.mapData;
     if (map && typeof map === 'object') {
       if (Array.isArray(map.items)) {
@@ -1676,6 +1878,10 @@ function ctipOnData(event) {
       seq >= ctipState.game.startSeq;
     if (seq < ctipState.gameSeq && !hangmanInSameRound) return;
     ctipState.gameSeq = Math.max(ctipState.gameSeq,seq);
+    if (request?.gameType === 'gameCombinationChest') {
+      const reply = inner && typeof inner === 'object' && ('check' in inner || 'attempt' in inner) ? inner : data;
+      ctipObserveChest(request,reply);
+    }
     ctipHandleGame(data,request,seq);
   }
   ctipScheduleRefresh();ctipUpdateStatus();
@@ -1922,7 +2128,7 @@ function ctipScheduleRefresh() {
   ctipState.refreshTimer = setTimeout(() => {
     ctipState.refreshTimer = null;if (!ctipActive()) return;
     ctipRoot();ctipHighlight();ctipReadTyping();ctipSyncBoards();ctipRenderGame();ctipMarkGarland();
-    ctipSyncMap();ctipUpdateStatus();
+    ctipState.chestPanelRefresh?.();ctipSyncMap();ctipUpdateStatus();
   },100);
 }
 function ctipMutations(records) {
