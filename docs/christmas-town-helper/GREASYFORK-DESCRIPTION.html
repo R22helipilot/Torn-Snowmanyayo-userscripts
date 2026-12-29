@@ -9,7 +9,7 @@
 <li><strong>Nearby items and chests.</strong> See gifts, keys and chest types in separate lists. If a game reply is unavailable, the helper reads the item icons already on the page. A position marked ≈ is an estimate. If it cannot read a position, it shows the name alone.</li>
 <li><strong>Highlights.</strong> Choose a colour for each type of item, Santa and other NPCs. Animation and sound are optional. Tap the sound test first on an iPad.</li>
 <li><strong>Larger map.</strong> This experimental view is off by default. If a circular overlay remains, try Extra mask removal in Settings. Switch Larger map off to restore the standard view.</li>
-<li><strong>Finds and guides.</strong> Review recorded pickups, export a backup or open snow globe walkthroughs. Prices depend on locally available data and may be out of date.</li>
+<li><strong>Finds and guides.</strong> Check the total collected, see how the last item was recorded or add a missed find by hand. If you see <strong>Session only</strong>, export a backup before closing the tab. Snow globe guides and cached price estimates remain available where supported.</li>
 </ul>
 
 <h3>Stuck on a puzzle?</h3>
@@ -27,7 +27,7 @@
 
 <details>
 <summary><strong>How the helper uses data</strong></summary>
-<p>The helper reads visible map elements and observes selected Christmas Town replies while the page is active. It uses page-window access for this purpose. It keeps settings, finds, chest progress and imported prices in this browser’s Torn site storage. Other code on the same site may be able to read this storage. A backup is a local file. Keep it private.</p>
+<p>The helper reads visible map elements and observes selected Christmas Town replies while the page is active. It uses page-window access for this purpose. It keeps settings, finds, chest progress and imported prices in this browser’s Torn site storage. Finds use localStorage and a second copy in IndexedDB where available. Clearing site data can remove both copies. Records stay separate on each browser. Other code on the same site may be able to read this storage. A backup is a local file. Keep it private.</p>
 <p>There is no analytics service, automatic collection, automatic answer submission or external code loader. Guides open Torn or YouTube when selected. Automatic script updates are handled by your userscript manager.</p>
 </details>
 

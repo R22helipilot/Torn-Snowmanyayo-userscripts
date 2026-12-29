@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Christmas Town Helper — iPad & PC
 // @namespace    steve.ct.helper.ipad
-// @version      4.0.6
+// @version      4.0.7
 // @description  Torn Christmas Town map highlights, nearby items, Garland highlights, chest and word hints, snow globe guides and local finds. Manual play, no API key.
 // @author       Snowmanyayo [4465060] (adaptation), Hardy [2131687], zstorm [2268511], St_Evil [295065] (original)
 // @license      MIT
@@ -1145,7 +1145,7 @@ function ctipWordToolsPanel(body,hangman) {
 }
 
 
-const CT_VERSION = '4.0.6';
+const CT_VERSION = '4.0.7';
 const CT_PREFIX = 'ctip:v4:';
 const CT_SETTING_DEFS = [
  ['items','Highlight items','#ffe779'],['gold_chest','Highlight gold chests','#ffe779'],
@@ -1188,12 +1188,16 @@ function ctipPrefs(raw) {
   if (Array.isArray(raw.customWords)) result.customWords = [...new Set(raw.customWords.filter(x => typeof x === 'string' && /^[a-z]+(?: [a-z]+)*$/i.test(x) && x.length <= 60).map(x => x.toLowerCase()))].slice(0,500);
   return result;
 }
+function ctipNameKey(name) {
+  if (typeof name!=='string' || !name.trim() || name.length>120 || /[\x00-\x1f<>]/.test(name)) return '';
+  return 'name:'+name.trim().replace(/\s+/g,' ').toLowerCase();
+}
 function ctipFinds(raw) {
   const out = {items:{},updatedAt:null};
   if (!raw || typeof raw.items !== 'object' || raw.items === null || Array.isArray(raw.items)) return out;
   for (const [id,value] of Object.entries(raw.items).slice(0,10000)) {
     const count = typeof value === 'number' ? value : value?.count;
-    if (!/^\d{1,9}$/.test(id) || !Number.isSafeInteger(count) || count < 1 || count > 1000000000) continue;
+    if ((!/^\d{1,9}$/.test(id) && (!id || id!==ctipNameKey(value?.name))) || !Number.isSafeInteger(count) || count < 1 || count > 1000000000) continue;
     out.items[id] = {count,name:typeof value?.name === 'string' ? value.name.slice(0,120) : ''};
   }
   if (typeof raw.updatedAt === 'string') out.updatedAt = raw.updatedAt.slice(0,40);
@@ -1203,7 +1207,7 @@ const ctipState = {
   prefs:ctipPrefs(ctipRead(CT_PREFIX+'prefs',null)),
   finds:ctipFinds(ctipRead(CT_PREFIX+'finds',null) || ctipRead('ctHelperFound',null)),
   prices:{},nearby:[],nearbyKnown:false,nearbySource:'',iconSnapshot:null,nearbyRender:'',spawn:0,speed:0,game:null,
-  mapSeq:0,gameSeq:0,seen:new Set(),seenAwards:new Set(),panel:null,root:null,
+  mapSeq:0,gameSeq:0,seen:new Set(),seenAwards:[],panel:null,root:null,
   observer:null,network:null,refreshTimer:null,resizeTimer:null,started:false,stopped:false,
   audio:null,audioReady:false,lastAlert:0,oldNearby:new Set(),lastDiagnostic:'',
   garlandController:null,garlandToken:0,garlandHints:null,garlandDismissed:null,mapNode:null,mapWorld:null,expandedActive:false,
@@ -1350,7 +1354,7 @@ function ctipRoot() {
     }));
     root.append(bar,ctipEl('div',{class:'ctip-status ctip-muted',role:'status'}),ctipEl('div',{class:'ctip-nearby'}),ctipEl('div',{class:'ctip-game',hidden:true,'aria-live':'polite'}));
     ctipState.root = root;
-    ctipRenderNearby();ctipRenderGame();
+    ctipPaintFinds();ctipRenderNearby();ctipRenderGame();
   }
   const root = ctipState.root;
   if (container && root.parentNode !== container) {
@@ -1366,13 +1370,15 @@ function ctipUpdateStatus() {
   let status;
   if (window.hardyScriptLoaded || document.querySelector('.hardyCTBox')) status = 'Earlier CT Helper detected. Disable it and reload to avoid conflicting changes.';
   else if (!ctipActive()) status = 'Paused while this page is not active.';
-  else if (!ctipStorageOK) status = 'Storage unavailable: changes last only for this page session. Export a backup before closing.';
+  else if (ctipLedger.checked && !ctipLedger.local && !ctipLedger.backup && !ctipLedger.busy && !ctipLedger.opening) status = 'Finds are in this tab only. Export a backup before closing.';
+  else if (!ctipStorageOK) status = 'Some settings may last only for this tab. Check Finds for its save status.';
   else if (ctipState.network?.stats.observed) status = 'Connected · '+ctipState.network.stats.lastTransport.toUpperCase()+' · spawn bonus '+ctipState.spawn+'% · speed bonus '+ctipState.speed+'%';
   else status = 'Ready';
   if (ctipState.nearbySource === 'icons') status += ' · Reading map icons · '+ctipState.nearby.length+' nearby';
   if (ctipState.nearby.some(item => item.estimated)) status += ' · ≈ estimated position';
   if (ctipState.mapMessage) status += ' · '+ctipState.mapMessage;
   ctipText(ctipState.root.querySelector('.ctip-status'),status);
+  if (ctipState.panel?.dataset.kind==='finds') ctipText(ctipState.panel.querySelector('[data-find-diagnostic]'),ctipFindDiagnostic());
 }
 function ctipRenderNearby() {
   const area = ctipState.root?.querySelector('.ctip-nearby');if (!area) return;
@@ -1712,8 +1718,197 @@ function ctipGuidePanel(body) {
   };
   select.addEventListener('change',render);body.append(select,info);render();
 }
+// The table is a running total. Never use the per-tab preferences cache as its
+// source of truth. Old v4 exports and the original numeric counts still load.
+const CT_FIND_KEY = CT_PREFIX+'finds';
+const ctipLedger = {
+  base:ctipState.finds, ops:[], db:null, opening:false, busy:false, sync:false,
+  local:false, backup:false, checked:false, last:'', request:undefined
+};
+function ctipDecodeFinds(raw) {
+  try {
+    if (typeof raw !== 'string' || raw.length>2000000) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.items && typeof parsed.items==='object' && !Array.isArray(parsed.items) ? ctipFinds(parsed) : null;
+  } catch (_) { return null; }
+}
+function ctipFindTime(finds) {
+  const ms = Date.parse(finds?.updatedAt);
+  return Number.isFinite(ms) && ms>0 && ms<8640000000000000-100000 ? ms : 0;
+}
+function ctipNewerFinds(a,b) {
+  if (!b) return a;
+  if (!a || ctipFindTime(b)>ctipFindTime(a)) return b;
+  return a;
+}
+function ctipAddToFinds(finds,op) {
+  if (op.replace) finds.items = ctipFinds(op.replace).items;
+  for (const {id,quantity,name} of op.awards || []) {
+    const named = ctipNameKey(name);
+    const knownID = named && named===id && Object.keys(finds.items).find(key =>
+      !key.startsWith('name:') && ctipNameKey(finds.items[key].name)===named);
+    const key = knownID || id;
+    const item = finds.items[key] || {count:0,name:''};
+    const merge = named && key!==named && finds.items[named];
+    const total = item.count+quantity+(merge?.count || 0);
+    if (total>1000000000) continue;
+    if (merge) delete finds.items[named];
+    item.count = total;
+    if (name) item.name = name;
+    if (item.count) finds.items[key] = item;
+  }
+  finds.updatedAt = new Date(Math.max(Date.now(),ctipFindTime(finds)+1)).toISOString();
+}
+function ctipFindStatus() {
+  const s = ctipLedger;
+  if (s.ops.length || (s.busy && s.checked)) return 'Saving finds…';
+  if (s.opening || s.busy) return 'Checking saved finds…';
+  if (s.local && s.backup) return 'Saved in this browser · Both copies checked';
+  if (s.local) return 'Saved in this browser · Site storage checked';
+  if (s.backup) return 'Saved in this browser · Database checked';
+  if (s.checked) return 'Session only · Export a backup before closing this tab.';
+  return 'Ready · Waiting for a confirmed pickup';
+}
+function ctipPaintFinds(table=false) {
+  if (ctipState.stopped) return;
+  const count = Object.values(ctipState.finds.items).reduce((sum,item) => sum+item.count,0);
+  ctipText(ctipState.root?.querySelector('[data-action="finds"]'),'Finds'+(count?' ('+count+')':''));
+  const panel = ctipState.panel;
+  if (panel?.dataset.kind==='finds') {
+    const body = panel.querySelector('.ctip-body');
+    if (table && body) ctipFindsPanel(body);
+    ctipText(panel.querySelector('[data-find-status]'),ctipFindStatus());
+  }
+  ctipUpdateStatus();
+}
+// Each transaction reads both copies before applying *deltas*, not the
+// stale total from when the tab opened. Equal snapshots are never added.
+function ctipFlushFinds(store=null,raw=null) {
+  const s = ctipLedger;
+  let local = null, readable = false;
+  try { local = localStorage.getItem(CT_FIND_KEY);readable = true; } catch (_) {}
+  const prior = ctipNewerFinds(ctipNewerFinds(s.base,ctipDecodeFinds(local)),ctipDecodeFinds(raw));
+  const next = ctipFinds(prior);
+  for (const op of s.ops) ctipAddToFinds(next,op);
+  const changed = JSON.stringify(ctipState.finds.items)!==JSON.stringify(next.items);
+  s.base = next;s.ops.length = 0;ctipState.finds = ctipFinds(next);
+  const json = JSON.stringify(next);
+  s.checked = !!next.updatedAt || Object.keys(next.items).length>0;
+  s.local = false;s.backup = false;
+  if (s.checked && readable) {
+    try {
+      if (local!==json) localStorage.setItem(CT_FIND_KEY,json);
+      s.local = localStorage.getItem(CT_FIND_KEY)===json;
+    } catch (_) {}
+  }
+  if (changed) ctipPaintFinds(true);
+  if (store && s.checked) {
+    if (raw!==json) store.put(json,CT_FIND_KEY);
+    return json;
+  }
+  return null;
+}
+function ctipSyncFinds() {
+  const s = ctipLedger;
+  if (s.opening || s.busy) { s.sync = true;return; }
+  s.sync = false;
+  if (!s.db) { ctipFlushFinds();ctipPaintFinds();return; }
+  let tx, timer, verified = false, done = false;
+  s.busy = true;
+  const finish = ok => {
+    if (done) return;
+    done = true;clearTimeout(timer);s.busy = false;
+    s.backup = ok && verified;
+    if (!ok) {
+      try {s.db?.close();} catch (_) {}
+      s.db = null;
+      ctipFlushFinds();
+    }
+    if (!ctipState.stopped && (s.sync || s.ops.length)) ctipSyncFinds();
+    else ctipPaintFinds();
+  };
+  try {
+    tx = s.db.transaction('totals','readwrite');
+    tx.onabort = tx.onerror = () => finish(false);
+    tx.oncomplete = () => finish(true);
+    timer = setTimeout(() => {try {tx.abort();} catch (_) {} finish(false);},3000);
+    const store = tx.objectStore('totals');
+    const read = store.get(CT_FIND_KEY);
+    read.onsuccess = () => {
+      if (done) return;
+      try {
+        const expected = ctipFlushFinds(store,read.result);
+        if (expected===null) return;
+        const check = store.get(CT_FIND_KEY);
+        check.onsuccess = () => {verified = check.result===expected;};
+      } catch (_) {try {tx.abort();} catch (_) {} finish(false);}
+    };
+  } catch (_) {finish(false);}
+}
+function ctipOpenFinds() {
+  const s = ctipLedger;
+  if (s.opening || s.busy || s.db) {ctipSyncFinds();return;}
+  let request,timer;
+  const ready = db => {
+    if (!s.opening || s.request!==request || ctipState.stopped) {db?.close();return;}
+    clearTimeout(timer);s.opening = false;s.db = db;
+    if (db) db.onversionchange = () => {db.close();if (s.db===db) s.db = null;};
+    ctipSyncFinds();
+  };
+  s.opening = true;s.request = undefined;
+  try {
+    if (!window.indexedDB) {ready(null);return;}
+    s.request = request = window.indexedDB.open('ctip-v4-finds',1);
+    timer = setTimeout(() => ready(null),3000);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains('totals')) db.createObjectStore('totals');
+    };
+    request.onblocked = request.onerror = () => ready(null);
+    request.onsuccess = () => ready(request.result);
+  } catch (_) {ready(null);}
+}
+function ctipQueueFinds(op) {
+  ctipLedger.ops.push(op);
+  ctipState.finds = ctipFinds(ctipState.finds);
+  ctipAddToFinds(ctipState.finds,op);
+  ctipSyncFinds();
+  ctipPaintFinds(true);
+}
+function ctipReplaceFinds(next) {
+  ctipLedger.last = '';
+  ctipState.seenAwards = [];
+  for (const row of ctipVisibleAwards.values()) row.baseline = true;
+  ctipQueueFinds({replace:ctipFinds(next)});
+}
+function ctipFindsStorage(event) {
+  if (event.key===CT_FIND_KEY && event.newValue && !ctipState.stopped) ctipSyncFinds();
+}
+function ctipLeaveFinds() {
+  // A tab may be suspended before its pending database read completes.
+  // Only flush synchronously when the last full read established that
+  // local storage has our baseline. Otherwise keep the database read and
+  // pending changes together so a stale tab cannot erase earlier finds.
+  const s = ctipLedger;
+  if (!s.ops.length || s.opening || !s.local) return;
+  try {
+    if (localStorage.getItem(CT_FIND_KEY)===JSON.stringify(s.base)) {
+      ctipFlushFinds();
+      if (s.busy) s.sync = true;
+    }
+  } catch (_) {}
+}
+
+function ctipFindDiagnostic() {
+  const stats = ctipState.network?.stats;
+  return 'Map replies '+(stats?.mapReplies || 0)+' · Game replies '+(stats?.gameReplies || 0)+
+    ' · Pickup check '+(ctipAwardsArmed?'active':'waiting for play');
+}
 function ctipFindsPanel(body) {
-  body.replaceChildren(ctipEl('p',{class:'ctip-muted'},'Local record for this browser. Counts use prizes seen while this page is active. Cached prices are estimates, not a live feed.'));
+  body.replaceChildren(ctipEl('strong',{role:'status','data-find-status':true},ctipFindStatus()),
+    ctipEl('p',{class:'ctip-muted'},ctipLedger.last || 'Looking for item awards in game replies and on screen.'),
+    ctipEl('p',{class:'ctip-muted','data-find-diagnostic':true},ctipFindDiagnostic()),
+    ctipEl('p',{class:'ctip-muted'},'Counts confirmed pickups in this browser. Prices are cached estimates.'));
   const entries = Object.entries(ctipState.finds.items).map(([id,item]) => {
     const metadata = ctipState.prices[id];return {id,name:item.name || metadata?.name || 'Item '+id,count:item.count,value:metadata?.value};
   }).sort((a,b) => ((b.value ?? -1)*b.count)-((a.value ?? -1)*a.count) || a.name.localeCompare(b.name));
@@ -1729,9 +1924,22 @@ function ctipFindsPanel(body) {
   if (entries.length) body.append(ctipEl('div',{class:'ctip-table-wrap'},table),ctipEl('p',{},count+' items · '+pricedCount+' with cached prices'),ctipEl('p',{},'Known-price subtotal: $'+total.toLocaleString('en-GB')));
   else body.append(ctipEl('p',{},'No items recorded yet.'));
   const msg = ctipEl('p',{role:'status'});
+  const name = ctipEl('input',{type:'text',placeholder:'Item name',maxlength:120,'aria-label':'Missed item name',autocomplete:'off'});
+  const qty = ctipEl('input',{type:'number',min:1,max:1000000,step:1,value:1,inputmode:'numeric','aria-label':'Quantity'});
+  const manual = ctipEl('div',{hidden:true},ctipEl('p',{class:'ctip-muted'},'Only add items missing from the table. This changes your local record.'),name,
+    ctipEl('label',{},'Quantity',qty),ctipButton('Add to finds',() => {
+      const label = name.value.trim().replace(/\s+/g,' '), key = ctipNameKey(label);
+      if (!key || !/^[1-9]\d{0,6}$/.test(qty.value) || +qty.value>1000000) {
+        ctipText(msg,'Enter an item name and a positive whole quantity up to 1,000,000.');return;
+      }
+      const id = Object.keys(ctipState.prices).find(k => ctipNameKey(ctipState.prices[k].name)===key) || key;
+      ctipLedger.last = 'Added by hand · '+label+' × '+qty.value;
+      ctipQueueFinds({awards:[{id,name:label,quantity:+qty.value}]});
+    },{class:'ctip-primary'}));
+  body.append(ctipButton('Add missed find',() => {manual.hidden = !manual.hidden;if (!manual.hidden) name.focus();}),manual);
   const resetBox = ctipEl('div',{hidden:true},ctipEl('p',{class:'ctip-notice'},'Clear this browser’s recorded finds? Export a backup first if you need them.'));
-  resetBox.append(ctipButton('Clear finds',() => {ctipState.finds = {items:{},updatedAt:new Date().toISOString()};ctipWrite(CT_PREFIX+'finds',ctipState.finds);ctipFindsPanel(body);}),ctipButton('Keep finds',() => {resetBox.hidden = true;}));
-  body.append(ctipEl('div',{class:'ctip-row'},ctipButton('Export backup',ctipExport),ctipButton('Reset finds',() => {resetBox.hidden = false;})),resetBox,msg);
+  resetBox.append(ctipButton('Clear finds',() => {ctipReplaceFinds({items:{}});}),ctipButton('Keep finds',() => {resetBox.hidden = true;}));
+  body.append(ctipEl('div',{class:'ctip-row'},ctipButton('Export backup',ctipExport),ctipButton('Recheck storage',ctipOpenFinds),ctipButton('Reset finds',() => {resetBox.hidden = false;})),resetBox,msg);
 }
 function ctipSettingsPanel(body) {
   body.replaceChildren(ctipEl('p',{class:'ctip-muted'},'Changes apply immediately. Settings and finds stay in this browser.'));
@@ -1772,8 +1980,8 @@ function ctipSettingsPanel(body) {
         const finds = ctipFinds(data.finds);const prefs = ctipPrefs(data.preferences);
         ctipText(importStatus,'Backup contains '+Object.keys(finds.items).length+' item types. Import replaces this browser’s helper settings and finds.');
         pending.append(ctipButton('Replace from backup',() => {
-          ctipState.finds = finds;ctipState.prefs = prefs;ctipLoadPrices(data.prices || {});
-          ctipWrite(CT_PREFIX+'finds',finds);ctipSavePrefs();ctipWrite(CT_PREFIX+'prices',{items:ctipState.prices});
+          ctipReplaceFinds(finds);ctipState.prefs = prefs;ctipLoadPrices(data.prices || {});
+          ctipSavePrefs();ctipWrite(CT_PREFIX+'prices',{items:ctipState.prices});
           ctipApplyPrefs();ctipSettingsPanel(body);
         }),ctipButton('Cancel import',() => {pending.replaceChildren();ctipText(importStatus,'Import cancelled.');}));
       } else if (data.items && (Array.isArray(data.items) || typeof data.items === 'object')) {
@@ -1820,38 +2028,179 @@ function ctipMaybeAlert(items) {
   const isNew = [...nowSet].some(key => !ctipState.oldNearby.has(key));ctipState.oldNearby = nowSet;
   if (isNew && ctipState.prefs.sound && Date.now()-ctipState.lastAlert >= 60000 && ctipState.audioReady) {ctipBeep();ctipState.lastAlert = Date.now();}
 }
-function ctipRecordPrizes(data,action) {
-  let prizes = [];
-  if (action === 'move' || action === 'initMap') {
-    // initMap can replay a previous trigger. Start recording awards after movement.
-    if (action === 'initMap') return;
-    const map = data.mapData;
-    if (!map) return;
-    if (Array.isArray(map.cellEvent?.prizes)) prizes = map.cellEvent.prizes;
-    const trigger = map.trigger;
-    if (typeof trigger?.message === 'string' && trigger.message.includes('You find') && trigger.item) {
-      let id = null;
-      try {id = new URL(trigger.item.image?.url,location.href).pathname.match(/\/images\/items\/(\d+)\//)?.[1];} catch (_) {}
-      // The same pickup can appear in both representations in one response.
-      if (id && !prizes.some(p => p?.category === 'tornItems' && String(p.type) === id)) prizes = [...prizes,{category:'tornItems',type:id,quantity:trigger.item.quantity ?? trigger.item.amount ?? 1,name:trigger.item.name}];
-    }
-  } else if (action === 'openChest' && data.status !== 'success') return;
-  else if (Array.isArray(data.prizes)) prizes = data.prizes;
-  let changed = false;
-  for (const prize of prizes) {
-    if (prize?.category !== 'tornItems') continue;
-    const id = String(prize.type ?? '');const quantity = Number(prize.quantity ?? prize.amount ?? prize.count ?? 1);
-    if (!/^\d{1,9}$/.test(id) || !Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 1000000) continue;
-    const item = ctipState.finds.items[id] || {count:0,name:''};
-    if (item.count+quantity > 1000000000) continue;
-    item.count += quantity;if (typeof prize.name === 'string') item.name = prize.name.slice(0,120);
-    ctipState.finds.items[id] = item;changed = true;
-  }
-  if (changed) {
-    ctipState.finds.updatedAt = new Date().toISOString();ctipWrite(CT_PREFIX+'finds',ctipState.finds);
-    if (ctipState.panel?.dataset.kind === 'finds') ctipFindsPanel(ctipState.panel.querySelector('.ctip-body'));
-  }
+// Look for confirmations, never inventory changes or nearby map icons.
+function ctipPickupMessage(message) {
+  if (typeof message!=='string' || message.length>1500) return false;
+  const text = message.replace(/<[^>]*>|&nbsp;/gi,' ').replace(/\s+/g,' ').trim();
+  return /\byou(?:['’]ve| have| just| successfully| also)* (?:find|found|pick(?:ed)? up|received?|won|win|collect(?:ed)?|obtain(?:ed)?|were awarded)\b/i.test(text)
+    && !/\b(?:if|when|unless|nothing|no more|not|couldn['’]t|unable|failed|already)\b/i.test(text);
 }
+function ctipItemID(value) {
+  return ['string','number'].includes(typeof value) && /^[1-9]\d{0,8}$/.test(String(value)) ? String(value) : '';
+}
+function ctipItemImageID(value) {
+  if (typeof value!=='string' || value.length>3000) return '';
+  try {
+    const url = new URL(value,location.href);
+    if (!/^https?:$/.test(url.protocol) || !/(^|\.)torn\.com$/i.test(url.hostname)) return '';
+    return ctipItemID(url.pathname.match(/\/items\/(\d{1,9})(?:\/|\.(?:gif|webp|png|jpe?g)$|$)/i)?.[1]);
+  } catch (_) { return ''; }
+}
+function ctipPrize(item,confirmed=false) {
+  if (!item || typeof item!=='object' || Array.isArray(item)) return null;
+  const category = String(item.category ?? '').trim().toLowerCase();
+  const tornItem = /^torn[_ -]?items?$/.test(category);
+  if (category && !tornItem && !/^items?$/.test(category) && !(confirmed && /^(?:gifts?|presents?)$/.test(category))) return null;
+  const src = item.image?.url || item.image?.src || item.image || item.url;
+  let id = ctipItemImageID(src) || ctipItemID(item.itemId ?? item.itemID ?? item.item_id) ||
+    ((tornItem || /^items?$/.test(category) || confirmed && !src && !category) && (ctipItemID(item.type) || ctipItemID(item.id)));
+  const raw = item.quantity ?? item.amount ?? item.count ?? item.qty ?? 1;
+  if (!['number','string'].includes(typeof raw) || !/^\d+$/.test(String(raw)) || +raw<1 || +raw>1000000) return null;
+  const label = item.name || item.itemName || item.image?.alt || item.title;
+  const name = typeof label==='string'?label.replace(/\s+/g,' ').trim().slice(0,120):'';
+  if (!id && (tornItem || confirmed && !src && !category) && !item.type && !item.id && !item.itemId &&
+      !/^(?:mystery gift|present|gift|key|item|chest)$|\b(?:coupons?|tickets?|ornaments?|snow globes?|tokens?)\b/i.test(name)) {
+    id = ctipNameKey(name);
+  }
+  return id ? {id,quantity:+raw,name} : null;
+}
+function ctipCombinePrizes(groups) {
+  const all = new Map(), known = new Map();
+  for (const row of groups.flat()) {
+    if (row?.name && !row.id.startsWith('name:')) known.set(ctipNameKey(row.name),row.id);
+  }
+  for (const group of groups) {
+    const sums = new Map();
+    for (const prize of group) {
+      if (!prize) continue;
+      if (known.has(prize.id)) prize.id = known.get(prize.id);
+      const prev = sums.get(prize.id);
+      sums.set(prize.id,{...prize,name:prize.name || prev?.name || '',quantity:prize.quantity+(prev?.quantity || 0)});
+    }
+    // Repeated rows in one list are separate. A trigger and a prize list
+    // describing the same pickup are alternate views of the same award.
+    for (const [id,row] of sums) {
+      const old = all.get(id);
+      all.set(id,{id,name:row.name || old?.name || '',quantity:Math.max(row.quantity,old?.quantity || 0)});
+    }
+  }
+  return [...all.values()];
+}
+function ctipAcceptAwards(rows,source,visible=null) {
+  if (!rows.length) return;
+  const now = Date.now(), delta = [];
+  const recent = ctipState.seenAwards.filter(row => now-row.time<5000);
+  for (const row of rows) {
+    // The game can render one prize card, then fill in its quantity later.
+    // Keep one running maximum across that display and its matching reply.
+    let record = visible && (ctipVisibleAwards.get(row.id) || ctipVisibleAwards.get(ctipNameKey(row.name)));
+    if (!record) {
+      const match = recent.findIndex(other => other.source!==source &&
+        (other.id===row.id || other.id===ctipNameKey(row.name) || row.id===ctipNameKey(other.name)));
+      if (match>=0) record = recent.splice(match,1)[0];
+      else {
+        record = {id:row.id,name:row.name,quantity:0,time:now,source};
+        recent.push(record);
+      }
+    }
+    if (visible) visible.set(row.id,record);
+    if (record.baseline) continue;
+    const quantity = Math.max(0,row.quantity-record.quantity);
+    const improve = (!record.name && row.name) || (record.id.startsWith('name:') && !row.id.startsWith('name:'));
+    if (record.id.startsWith('name:')) record.id = row.id;
+    record.quantity += quantity;
+    record.name ||= row.name;
+    if (quantity || improve) delta.push({id:record.id,name:record.name,quantity});
+  }
+  ctipState.seenAwards = recent.slice(-80);
+  if (!delta.length) return;
+  if (delta.some(row => row.quantity)) ctipLedger.last = (source==='screen'?'On screen':'Game reply')+' · '+delta.filter(row => row.quantity).map(row =>
+    (row.name || ctipState.prices[row.id]?.name || 'Item '+row.id)+' × '+row.quantity).join(', ');
+  ctipQueueFinds({awards:delta});
+}
+function ctipRecordPrizes(payload,action) {
+  // Opening or reloading the map can replay a previous pickup.
+  if (!['move','miniGameAction','openChest'].includes(action)) return;
+  const layers = [payload,payload?.data].filter(x => x && typeof x==='object' && !Array.isArray(x));
+  if (layers.some(x => x.error || x.success===false || /^(?:error|fail(?:ed|ure)?|denied)$/i.test(x.status))) return;
+  if (action==='openChest' && !layers.some(x => x.success===true || x.status==='success')) return;
+  const groups = [];
+  const prizes = list => {if (Array.isArray(list)) groups.push(list.map(p => ctipPrize(p)));};
+  for (const layer of layers) {
+    prizes(layer.prizes);
+    if (action==='miniGameAction') prizes(layer.progress?.prizes);
+    if (action!=='move') continue;
+    const map = layer.mapData;
+    prizes(map?.cellEvent?.prizes);
+    const trigger = map?.trigger;
+    if (!trigger || ![trigger.message,trigger.text].some(ctipPickupMessage)) continue;
+    prizes(trigger.prizes);
+    if (trigger.item) groups.push([ctipPrize(trigger.item,true)]);
+    if (Array.isArray(trigger.items)) groups.push(trigger.items.map(item => ctipPrize(item,true)));
+  }
+  ctipAcceptAwards(ctipCombinePrizes(groups),'reply');
+}
+const CT_AWARD_NODES = [
+  '.status-area-container .paragraph','.status-area-container .text-container','.status-area-container .chest-dialog',
+  '.status-area-container [class*="santaMessageWrapper"]','[class*="score-board"] [class*="prizesRow"] [class*="prize___"]',
+  '.chest-dialog [class*="prize___"]'
+].join(',');
+function ctipScreenPrizes(doc=document) {
+  const root = doc.querySelector('#christmastownroot, #ct-wrap, .ct-wrap');
+  if (!root) return [];
+  const messages = [], cards = [], seen = new Set();
+  for (const node of root.querySelectorAll(CT_AWARD_NODES)) {
+    if (node.closest('[hidden],[aria-hidden="true"],#ctip-root,#ctip-panel,.items-layer,[class*="chat" i],[class*="inventory" i]') ||
+        (node.getClientRects && !node.getClientRects().length)) continue;
+    const style = doc.defaultView?.getComputedStyle(node);
+    if (style?.visibility==='hidden' || style?.opacity==='0' || style?.display==='none') continue;
+    const card = node.matches('[class*="prize___"]');
+    const text = node.innerText || node.textContent || '';
+    if (!card && !ctipPickupMessage(text)) continue;
+    const icons = [...node.querySelectorAll('img,[data-item-id],[data-item-name]')];
+    if (!icons.length && node.matches('.paragraph')) {
+      const siblings = node.closest('.status-area-container')?.querySelectorAll('img[src*="/items/"]') || [];
+      if (siblings.length===1 && !siblings[0].closest('[class*="prize___"]')) icons.push(siblings[0]);
+    }
+    if (node.hasAttribute('data-item-id') || node.hasAttribute('data-item-name')) icons.unshift(node);
+    const group = [];
+    const owners = new Set(icons.map(icon => icon.closest('[data-item-id],[data-item-name]') || icon));
+    const qty = (node.querySelector('[class*="quantity"]')?.textContent || '').trim();
+    for (const owner of owners) {
+      if (seen.has(owner) || owner.closest('[hidden],[aria-hidden="true"],.items-layer,[class*="chat" i],[class*="inventory" i]')) continue;
+      if (!card && owner.closest('[class*="prize___"]')) continue;
+      const img = owner.matches('img') ? owner : owner.querySelector('img');
+      const quantity = owner.getAttribute('data-quantity') || (owners.size===1 &&
+        (qty.match(/^(?:[x×]\s*)?(\d+)(?:\s*[x×])?$/i)?.[1] || text.match(/(?:^|\s)(?:[x×]\s*(\d+)|(\d+)\s*[x×])(?=\s|$|[.!])/i)?.slice(1).find(Boolean))) || 1;
+      const row = ctipPrize({image:img?.currentSrc || img?.src,itemId:owner.getAttribute('data-item-id'),
+        category:owner.hasAttribute('data-item-name')?'tornItems':'',
+        name:img?.alt || img?.title || owner.getAttribute('data-item-name') || (card && (node.title || node.getAttribute('aria-label'))),quantity});
+      if (!row) continue;
+      seen.add(owner);
+      if (card) cards.push(row);else group.push(row);
+    }
+    if (group.length) messages.push(group);
+  }
+  return ctipCombinePrizes([...messages,cards]);
+}
+let ctipAwardsArmed = false, ctipVisibleAwards = new Map();
+function ctipScanAwards(baseline=false) {
+  if (!ctipActive() || (!baseline && !ctipAwardsArmed)) return;
+  const rows = ctipScreenPrizes();
+  const current = new Map();
+  if (baseline) {
+    for (const row of rows) current.set(row.id,{baseline:true});
+  } else ctipAcceptAwards(rows,'screen',current);
+  ctipVisibleAwards = current;
+}
+function ctipArmAwards(event) {
+  if (ctipAwardsArmed || !event.isTrusted || !ctipActive() ||
+      event.target?.closest?.('#ctip-root,#ctip-panel,input,textarea,[contenteditable="true"]')) return;
+  if (event.type==='keydown' && !/^(?:Arrow(?:Left|Right|Up|Down)|[wasd]|Enter| )$/i.test(event.key)) return;
+  if (event.type!=='keydown' && !event.target?.closest?.('#christmastownroot, #ct-wrap, .ct-wrap')) return;
+  ctipScanAwards(true);ctipAwardsArmed = true;
+}
+
 function ctipOnData(event) {
   if (!ctipActive() || !event.data || typeof event.data !== 'object') return;
   if (ctipState.seen.has(event.seq)) return;
@@ -1860,9 +2209,10 @@ function ctipOnData(event) {
   const inner = event.data.data;
   const data = inner && typeof inner === 'object' && !Array.isArray(inner) &&
     (inner.mapData || inner.progress || inner.tails || inner.tiles || inner.grid || Array.isArray(inner.positions)) ? {...event.data,...inner} : event.data;
-  ctipRecordPrizes(data,action);
+  ctipRecordPrizes(event.data,action);
   if (action === 'move' || action === 'initMap') {
     if (seq < ctipState.mapSeq) return;ctipState.mapSeq = seq;
+    if (action==='initMap') ctipAwardsArmed = false;
     if (seq >= ctipState.gameSeq) {ctipState.gameSeq = seq;ctipState.chestReport = null;ctipStopGame(true);}
     const map = data.mapData;
     if (map && typeof map === 'object') {
@@ -2354,7 +2704,7 @@ function ctipScheduleRefresh() {
   if (ctipState.refreshTimer || !ctipActive()) return;
   ctipState.refreshTimer = setTimeout(() => {
     ctipState.refreshTimer = null;if (!ctipActive()) return;
-    ctipRoot();ctipHighlight();ctipReadTyping();ctipSyncBoards();ctipRenderGame();ctipMarkGarland();
+    ctipRoot();ctipHighlight();ctipScanAwards();ctipReadTyping();ctipSyncBoards();ctipRenderGame();ctipMarkGarland();
     ctipState.chestPanelRefresh?.();ctipSyncMap();ctipUpdateStatus();
   },100);
 }
@@ -2372,12 +2722,14 @@ function ctipMutations(records) {
 }
 function ctipVisibility() {
   if (!ctipActive()) {
+    ctipAwardsArmed = false;
     clearTimeout(ctipState.refreshTimer);ctipState.refreshTimer = null;
     if (ctipState.garlandController) {
       ctipState.garlandController.abort();
       if (ctipState.game?.type === 'gameGarlandAssemble') {ctipState.game.pausedGarland = true;ctipState.game.text = 'Solving paused until this page is active.';ctipRenderGame();}
     }
   } else {
+    ctipOpenFinds();
     if (ctipState.game?.pausedGarland && ctipState.game.grid) ctipSolveGarland(ctipState.game.grid);
     ctipScheduleRefresh();ctipResizeMap();
   }
@@ -2390,7 +2742,9 @@ function ctipStartDOM() {
   if (ctipState.stopped || ctipState.started || !document.body) return;ctipState.started = true;
   ctipAddStyles();ctipRoot();ctipApplyPrefs();
   ctipState.observer = new MutationObserver(ctipMutations);
-  ctipState.observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','fill','class','style','hidden','data-x','data-y','data-grid-x','data-grid-y','disabled','aria-disabled','aria-pressed']});
+  ctipState.observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','fill','class','style','hidden','data-x','data-y','data-grid-x','data-grid-y','data-item-id','data-item-name','data-quantity','disabled','aria-disabled','aria-pressed']});
+  document.addEventListener('pointerdown',ctipArmAwards,true);document.addEventListener('keydown',ctipArmAwards,true);
+  window.addEventListener('storage',ctipFindsStorage);window.addEventListener('pagehide',ctipLeaveFinds);
   document.addEventListener('click',ctipGarlandClick,true);
   document.addEventListener('transitionend',ctipGarlandTransition,true);
   document.addEventListener('animationend',ctipGarlandTransition,true);
@@ -2408,6 +2762,9 @@ function ctipStop() {
   for (const id of ['ctip-style','ctip-map-style']) document.getElementById(id)?.remove();
   document.querySelectorAll('[data-ctip-highlight]').forEach(node => {node.removeAttribute('data-ctip-highlight');node.style.removeProperty('--ctip-highlight');});
   for (const cls of ['ctip-pulse','ctip-wreath','ctip-snowball','ctip-claws']) document.documentElement.classList.remove(cls);
+  document.removeEventListener('pointerdown',ctipArmAwards,true);document.removeEventListener('keydown',ctipArmAwards,true);
+  window.removeEventListener('storage',ctipFindsStorage);window.removeEventListener('pagehide',ctipLeaveFinds);
+  ctipLeaveFinds();ctipLedger.db?.close();
   document.removeEventListener('transitionend',ctipGarlandTransition,true);
   document.removeEventListener('animationend',ctipGarlandTransition,true);
   document.removeEventListener('click',ctipGarlandClick,true);document.removeEventListener('visibilitychange',ctipVisibility);document.removeEventListener('keydown',ctipKeydown);
@@ -2416,6 +2773,7 @@ function ctipStop() {
   ctipState.audio?.close().catch(() => {});delete window.__CT_HELPER_IPAD_V4__;
 }
 ctipRestoreChest();
+ctipOpenFinds();
 ctipState.network = CTNetwork.attach({isActive:ctipActive,onData:ctipOnData,onDiagnostic:info => {ctipState.lastDiagnostic = info.message;}});
 window.__CT_HELPER_IPAD_V4__ = {version:CT_VERSION,stop:ctipStop,show:() => {ctipRoot();ctipState.root?.scrollIntoView({block:'nearest'});}};
 if (document.body) ctipStartDOM();

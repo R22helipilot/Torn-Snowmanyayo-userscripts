@@ -7,7 +7,7 @@ A player-run helper for [Torn Christmas Town](https://www.torn.com/christmas_tow
 ## Install once per browser
 
 1. Enable Tampermonkey and allow it to run on www.torn.com. The intended setups are Teak on iPad and Edge on PC.
-2. Close other Christmas Town tabs. If you have a local copy of this edition, export settings and finds from Settings before changing the installation. Keep that backup private.
+2. If you see finds in an existing tab, use **Finds → Export backup** before closing or reloading it. Keep the backup private. Close extra Christmas Town tabs after backing up.
 3. Open the install link above. If Tampermonkey shows the JavaScript as text, use its **Utilities → Install from URL** option where available. Enter the raw address from the update guide.
 4. Accept an update to the existing **Christmas Town Helper — iPad & PC** entry. Keep only one copy enabled. The original **Christmas Town Helper +** is a separate entry. Disable it if you use this adaptation.
 5. Reload Christmas Town. The toolbar shows the version. Check that automatic updates are enabled in your manager. Do this once in each browser where you use the script.
@@ -22,7 +22,7 @@ A player-run helper for [Torn Christmas Town](https://www.torn.com/christmas_tow
 | Hangman | Enter a length, a phrase such as `4 3`, or a pattern such as `-ELL-` plus any missed letters. The suggestions use the local dictionary. |
 | Word Fixer | Type scrambled letters. For example, `FLE` matches `ELF`. Both word panels have a Read game button which clears your manual input. |
 | Guides | Open a snow globe walkthrough or follow a map link. Guide destinations can change. |
-| Finds | Inspect recorded pickups and any cached estimates. Seeing an icon does not count as a pickup. |
+| Finds | Check the item count, save status and latest pickup. Use **Add missed find** to enter an unrecorded item. |
 | Settings | Change colours, enable the optional item alert, edit the dictionary, export a backup or see local diagnostics. Test sound first on iPad. |
 | Larger map | Experimental. If shading overlaps the map try Extra mask removal. Turn off Larger map if the controls move out of alignment. |
 
@@ -51,13 +51,23 @@ When a supported game reply gives an unambiguous result for the next turn, the h
 
 For example, two results of red, green, red for `159` and `856` leave 12 possible codes with 5 in the middle. `253` is one possible answer. `234` is a clue. With two tries left, using that clue and then a compatible final guess covers 11 of the 12 possible codes under this model. Using `253` first covers 7. A win is never guaranteed.
 
+## Checking Finds on iPad and PC
+
+1. Keep Christmas Town in the foreground. Collect an item. The **Finds** button shows the total quantity recorded, including items added by hand. An icon on the map is only a nearby item.
+2. Open **Finds**. The last addition in this tab is labelled **Game reply**, **On screen** or **Added by hand**. **Saved in this browser** means at least one copy passed a read-back check. Wait for the check to finish before reloading.
+3. If the count stays unchanged, check the prize was an item. The helper reads supported item awards from game replies and can also recognise new pickup messages with an item image or item details and supported prize cards. It skips map reloads, inventory and unconfirmed messages. Some layouts may give too little information. Choose **Add missed find**, enter the item name and quantity, then tap **Add to finds** once.
+4. If **Session only** appears, tap **Export backup** before closing or reloading. Use **Recheck storage** to retry. Restore a private JSON backup through **Settings → Backup and transfer**. Import replaces the helper settings, recorded finds and cached prices in that browser.
+5. Check the count again after reloading. Teak and Edge keep separate records. Export before clearing website data or changing browsers. A browser that clears all site data can remove both copies.
+
 ## Access and privacy
 
-The script runs only on the www.torn.com Christmas Town page. It uses `unsafeWindow` to observe selected game requests and replies. The helper does not require an API key or send telemetry. It uses Torn's local browser storage, which may also be readable by other code on that site. Accounts sharing a browser profile may share these saved values. Backups contain settings, finds and price data, excluding chest history. Guides open external pages when selected.
+The script runs only on the www.torn.com Christmas Town page. It uses `unsafeWindow` to observe selected game requests and replies. The helper does not require an API key or send telemetry. It keeps finds in Torn site storage using localStorage and, where available, a second copy in IndexedDB. Other code on that site may be able to read these records. Accounts sharing a browser profile may share these saved values. Backups contain settings, finds and price data, excluding chest history. Guides open external pages when selected.
 
 If automatic hints fail, open Settings and check the map and game reply counts. Try entering the letters in the toolbar. Include the version, device and browser in a report and redact personal information. Never attach a storage export to a public issue.
 
 ## Release history
+
+**4.0.7** checks saved totals, restores the newer available copy, and reads new pickups on supported screens if a game reply is missed. The table shows the latest addition and allows manual entry. Existing v4 data and the earlier numeric counts can still load. Tests use simulated replies, page elements and storage failures. Live Teak and Edge sessions remain unverified.
 
 **4.0.6** adds yellow, numbered Garland Assembly squares, a visible-board reader and a fallback guide. The countdown follows the displayed rotation on supported boards. Tested with simulated game boards and replies. A signed-in Torn session on Teak or Edge has not been tested.
 
