@@ -193,3 +193,47 @@ test('A confirmed item image from a gift is recorded but a gift sprite is ignore
   h.reply({mapData:{trigger:{message:'You found a gift',item:{category:'gifts',type:2,image:'/images/gifts/2.gif'}}}});
   assert.deepEqual(h.counts(),{87:1});
 });
+function textNotice(text) {
+  const node=message(null,text);
+  node.querySelectorAll=()=>[];
+  return node;
+}
+test('No game replies or item images: a confirmed text-only pickup reaches the table before reload',()=>{
+  const h=app(),{panel,button}=h.show();h.arm();
+  h.nodes.push(textNotice('You found a Bottle of Minty Mayhem in Christmas Town!'));
+  h.scan();h.scan();
+  assert.match(panel.textContent,/On screen · Bottle of Minty Mayhem × 1/);
+  assert.equal(button.textContent,'Finds (1)');
+  assert.equal(h.api.state.network.stats.observed,0);
+  h.nodes[0]=textNotice('You find 2x Bag of Chocolate Truffles!');
+  h.scan();
+  assert.deepEqual(app(h.storage).counts(),{'name:bottle of minty mayhem':1,'name:bag of chocolate truffles':2});
+});
+test('An item named only in a positive trigger message can be counted and assigned to its ID',()=>{
+  const h=app();
+  h.reply({mapData:{trigger:{message:'You find a <b>Can of Santa Shooters</b>!'}}});
+  h.reply({mapData:{trigger:{message:'You find a Can of Santa Shooters!',item:{image:{url:'/images/items/21/large.png'}}}}});
+  assert.deepEqual(h.counts(),{21:2});
+  assert.equal(h.api.state.finds.items[21].name,'Can of Santa Shooters');
+});
+test('A bare numeric award and its text-only confirmation agree in either order',()=>{
+  for(const screenFirst of [true,false]) {
+    const h=app();h.arm();
+    const screen=()=>{h.nodes.push(textNotice('You picked up a Candy Cane!'));h.scan();};
+    const reply=()=>h.reply(pickup(90));
+    if (screenFirst) {screen();reply();} else {reply();screen();}
+    h.scan();
+    assert.deepEqual(h.counts(),{90:1});
+    assert.equal(h.api.state.finds.items[90].name,'Candy Cane');
+  }
+});
+test('Text-only parsing rejects instructions, scenery, CT tokens, unopened containers and chat',()=>{
+  const h=app();h.arm();
+  for (const text of ['You find a Mystery Gift!','You find a Golden Key!','You found a Bronze Chest!',
+      'You have found 5x Coupons!','You find nothing','You find an old path near the hotel.',
+      'You find a way to the North Pole.','If you find a Candy Cane, take it.','A player says You found a Candy Cane!',
+      'You find a Snow Globe!','You won $200','You found a present! Open it to find out what’s inside.']) {
+    h.nodes[0]=textNotice(text);h.scan();
+  }
+  assert.deepEqual(h.counts(),{});
+});

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Christmas Town Helper — iPad & PC
 // @namespace    steve.ct.helper.ipad
-// @version      4.0.7
+// @version      4.0.8
 // @description  Torn Christmas Town map highlights, nearby items, Garland highlights, chest and word hints, snow globe guides and local finds. Manual play, no API key.
 // @author       Snowmanyayo [4465060] (adaptation), Hardy [2131687], zstorm [2268511], St_Evil [295065] (original)
 // @license      MIT
@@ -1145,7 +1145,7 @@ function ctipWordToolsPanel(body,hangman) {
 }
 
 
-const CT_VERSION = '4.0.7';
+const CT_VERSION = '4.0.8';
 const CT_PREFIX = 'ctip:v4:';
 const CT_SETTING_DEFS = [
  ['items','Highlight items','#ffe779'],['gold_chest','Highlight gold chests','#ffe779'],
@@ -2035,6 +2035,22 @@ function ctipPickupMessage(message) {
   return /\byou(?:['’]ve| have| just| successfully| also)* (?:find|found|pick(?:ed)? up|received?|won|win|collect(?:ed)?|obtain(?:ed)?|were awarded)\b/i.test(text)
     && !/\b(?:if|when|unless|nothing|no more|not|couldn['’]t|unable|failed|already)\b/i.test(text);
 }
+// A compact status message can contain only the item name. Accept a
+// complete pickup sentence, never a substring of a chat or activity log.
+function ctipNamedPickup(value) {
+  if (!ctipPickupMessage(value)) return null;
+  const text = value.replace(/<[^>]*>|&nbsp;/gi,' ').replace(/\s+/g,' ').trim();
+  const hit = text.match(/^(?:congratulations[!,]\s*)?you(?:['’]ve| have| just| successfully| also)* (?:find|found|pick(?:ed)? up|received?|won|win|collect(?:ed)?|obtain(?:ed)?|were awarded)\s*:?\s+(?:(?:an?|some)\s+)?(?:(?:(\d+)\s*[×x]|[×x]\s*(\d+))\s+)?(.+?)(?: in (?:Christmas Town|the present|the gift|the chest))?[.!]*$/i);
+  if (!hit) return null;
+  const name = hit[3].trim();
+  if (name.length>100 || !/^[A-Z0-9][A-Za-z0-9&'’+/ -]*$/.test(name) ||
+      /\b(?:gifts?|presents?|chests?|keys?|coupons?|tickets?|tokens?|ornaments?|snow ?globes?|points?|dollars?|cash|money|energy|items?|nothing|prizes?|map|door|stairs?|path|room|road|way|entrance|exit|clue|sign|letter|note|Santa Claus)\b/i.test(name) ||
+      !name.split(/\s+/).every(word => /^(?:[A-Z0-9&+]|of$|the$|and$|in$|on$|a$|to$|-$)/.test(word))) return null;
+  const key = ctipNameKey(name);
+  const id = Object.keys(ctipState.prices).find(k => ctipNameKey(ctipState.prices[k].name)===key) || key;
+  const quantity = Number(hit[1] || hit[2] || 1);
+  return id && quantity>=1 && quantity<=1000000 ? {id,quantity,name} : null;
+}
 function ctipItemID(value) {
   return ['string','number'].includes(typeof value) && /^[1-9]\d{0,8}$/.test(String(value)) ? String(value) : '';
 }
@@ -2095,8 +2111,15 @@ function ctipAcceptAwards(rows,source,visible=null) {
     // Keep one running maximum across that display and its matching reply.
     let record = visible && (ctipVisibleAwards.get(row.id) || ctipVisibleAwards.get(ctipNameKey(row.name)));
     if (!record) {
-      const match = recent.findIndex(other => other.source!==source &&
+      let match = recent.findIndex(other => other.source!==source &&
         (other.id===row.id || other.id===ctipNameKey(row.name) || row.id===ctipNameKey(other.name)));
+      // Some replies supply only a number and the matching display only
+      // a name. Pair these only for a single fresh, unambiguous pickup.
+      if (match<0 && rows.length===1 && recent.length===1) {
+        const other = recent[0];
+        if (other.source!==source && now-other.time<1500 &&
+            ((!other.name && row.id.startsWith('name:')) || (!row.name && other.id.startsWith('name:')))) match = 0;
+      }
       if (match>=0) record = recent.splice(match,1)[0];
       else {
         record = {id:row.id,name:row.name,quantity:0,time:now,source};
@@ -2135,13 +2158,25 @@ function ctipRecordPrizes(payload,action) {
     const trigger = map?.trigger;
     if (!trigger || ![trigger.message,trigger.text].some(ctipPickupMessage)) continue;
     prizes(trigger.prizes);
-    if (trigger.item) groups.push([ctipPrize(trigger.item,true)]);
-    if (Array.isArray(trigger.items)) groups.push(trigger.items.map(item => ctipPrize(item,true)));
+    const named = ctipNamedPickup(trigger.message) || ctipNamedPickup(trigger.text);
+    const details = [trigger.item,...(Array.isArray(trigger.items)?trigger.items:[])].filter(Boolean);
+    const getItem = item => {
+      const row = ctipPrize(item,true);
+      if (row && named && details.length===1) {
+        row.name ||= named.name;
+        if (item.quantity==null && item.amount==null && item.count==null && item.qty==null) row.quantity = named.quantity;
+      }
+      return row;
+    };
+    if (trigger.item) groups.push([getItem(trigger.item)]);
+    if (Array.isArray(trigger.items)) groups.push(trigger.items.map(getItem));
+    if (named && !details.length && !groups.some(group => group.some(Boolean))) groups.push([named]);
   }
   ctipAcceptAwards(ctipCombinePrizes(groups),'reply');
 }
 const CT_AWARD_NODES = [
   '.status-area-container .paragraph','.status-area-container .text-container','.status-area-container .chest-dialog',
+  '.status-area-container [role="status"]','.status-area-container [class*="message" i]',
   '.status-area-container [class*="santaMessageWrapper"]','[class*="score-board"] [class*="prizesRow"] [class*="prize___"]',
   '.chest-dialog [class*="prize___"]'
 ].join(',');
@@ -2157,6 +2192,7 @@ function ctipScreenPrizes(doc=document) {
     const card = node.matches('[class*="prize___"]');
     const text = node.innerText || node.textContent || '';
     if (!card && !ctipPickupMessage(text)) continue;
+    const named = card ? null : ctipNamedPickup(text);
     const icons = [...node.querySelectorAll('img,[data-item-id],[data-item-name]')];
     if (!icons.length && node.matches('.paragraph')) {
       const siblings = node.closest('.status-area-container')?.querySelectorAll('img[src*="/items/"]') || [];
@@ -2176,9 +2212,11 @@ function ctipScreenPrizes(doc=document) {
         category:owner.hasAttribute('data-item-name')?'tornItems':'',
         name:img?.alt || img?.title || owner.getAttribute('data-item-name') || (card && (node.title || node.getAttribute('aria-label'))),quantity});
       if (!row) continue;
+      if (named && owners.size===1) row.name ||= named.name;
       seen.add(owner);
       if (card) cards.push(row);else group.push(row);
     }
+    if (!icons.length && named) group.push(named);
     if (group.length) messages.push(group);
   }
   return ctipCombinePrizes([...messages,cards]);
