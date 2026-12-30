@@ -107,9 +107,9 @@ test('Recognises identifying artwork and accessible labels, including CSS module
     assert.equal(h.labels()[0]?.[1],name);
   }
 });
-test('A colour by itself is uncertain. Explicit Grinch evidence beats an orange marker',()=>{
+test('The standard Santa fill is green unless stronger Grinch evidence overrides it',()=>{
   const h=fixture(),n=marker();n.append(new El('svg',{fill:'#FA5B27'}));h.markers.push(n);h.scan();
-  assert.deepEqual(h.labels(),[['check','Possible Santa','In view']]);
+  assert.deepEqual(h.labels(),[['approach','Santa','In view']]);
   n.setAttribute('aria-label','Grinch');h.scan();
   assert.deepEqual(h.labels(),[['avoid','Grinch','In view']]);
   assert.equal(n.getAttribute('data-ctip-highlight'),'highlight_npc');
@@ -242,10 +242,10 @@ test('The same red, green and amber roles appear on the map, status and alerts',
     assert.ok(source.includes('--ring:'+colour));
   }
 });
-test('An uncertain Santa stays amber and a recycled marker immediately changes colour',()=>{
+test('An unlabelled Santa starts green and a recycled marker immediately changes colour',()=>{
   const h=fixture(),node=marker();node.append(new El('svg',{fill:'#FA5B27'}));
   h.markers.push(node);h.scan();
-  assert.match(h.toast(),/^CautionPossible Santa/);assert.equal(node.style.getPropertyValue('--ctip-highlight'),'#ffb52e');
+  assert.match(h.toast(),/^ApproachSanta/);assert.equal(node.style.getPropertyValue('--ctip-highlight'),'#25e687');
   node.setAttribute('aria-label','Santa');h.scan();assert.equal(node.style.getPropertyValue('--ctip-highlight'),'#25e687');
   node.setAttribute('aria-label','Grinch');h.scan();assert.equal(node.style.getPropertyValue('--ctip-highlight'),'#ff4055');
 });
@@ -279,4 +279,81 @@ test('Markers without a measurable sprite use the centre of their own box or a 3
   node.clientWidth=34;node.clientHeight=40;h.scan();
   assert.equal(node.style.getPropertyValue('--ctip-npc-x'),'17px');
   assert.equal(node.style.getPropertyValue('--ctip-npc-y'),'20px');
+});
+
+test('Torzen Chests shows an orange Santa in green and flags the dark teal icon separately',()=>{
+  const h=fixture();h.title.textContent='Torzen Chests';h.api.state.prefs.npcRange=0;
+  h.player(7,0);
+  const santa=marker(null,1,2),other=marker(null,6,6);
+  const art=new El('svg',{fill:'#FA5B27'});
+  santa.append(art);other.append(new El('svg',{fill:'#397f6a'}));h.markers.push(santa,other);
+  h.scan();h.scan();
+  assert.deepEqual(h.labels(),[['avoid','Possible Grinch','1 west, 6 north'],['approach','Santa','6 west, 2 north']]);
+  assert.equal(art.getAttribute('fill'),'#FA5B27');
+  assert.equal(art.hasAttribute('data-ctip-ink'),true);
+  assert.match(source,/\[data-ctip-ink\] \{ fill:var\(--ctip-highlight\) !important/);
+  assert.equal(santa.style.getPropertyValue('--ctip-highlight'),'#25e687');
+  assert.equal(other.style.getPropertyValue('--ctip-highlight'),'#ff4055');
+  h.title.textContent='Christmas Town';h.scan();
+  assert.equal(other.style.getPropertyValue('--ctip-highlight'),'#ffb52e');
+  assert.deepEqual(h.labels(),[['approach','Santa','6 west, 2 north']]);
+});
+test('A completed Santa visit stops the reminder and keeps both the icon and ring green',()=>{
+  for(const label of [null,'Santa Claus']) {
+    const h=fixture(),node=marker(label),art=new El('svg',{fill:'rgb(250, 91, 39)'});
+    node.append(art);h.markers.push(node);h.scan();assert.match(h.toast(),/^ApproachSanta/);
+    h.santa.textContent='There are no more presents for you today.';h.scan();
+    h.santa.textContent='';h.scan();
+    assert.equal(h.toast(),'');assert.deepEqual(h.labels(),[]);
+    assert.equal(node.getAttribute('data-ctip-npc'),'approach');
+    assert.equal(node.style.getPropertyValue('--ctip-highlight'),'#25e687');
+    assert.ok(art.hasAttribute('data-ctip-ink'));
+    node.setAttribute('aria-disabled','true');h.scan();
+    assert.equal(node.getAttribute('data-ctip-npc'),'approach');assert.equal(h.toast(),'');
+    h.api.state.prefs.highlight_santa=false;h.scan();assert.equal(art.hasAttribute('data-ctip-ink'),false);
+    assert.equal(art.getAttribute('fill'),'rgb(250, 91, 39)');
+  }
+});
+test('A named hostile, fake Santa or other known character cannot inherit Santa from a reused orange icon',()=>{
+  for(const [name,role] of [['Police','avoid'],['The Grinch','avoid'],['Evil Santa','check'],['Santa Claws','check'],['Elf','check']]){
+    const h=fixture(),node=marker(name);node.append(new El('svg',{fill:'#fa5b27'}));
+    h.markers.push(node);h.scan();assert.equal(node.getAttribute('data-ctip-npc'),role);
+    assert.equal(node.getAttribute('data-ctip-highlight'),'highlight_npc');
+  }
+});
+test('Similar oranges, generic greens, multicolour artwork and ordinary players stay out of Santa advice',()=>{
+  const h=fixture();
+  for (const fill of ['#fa5b28','#ff884e','#00ff00','#60d1ba','none','rgba(250,91,39,0)']) {
+    const node=marker();node.append(new El('svg',{fill}));h.markers.push(node);
+  }
+  const multi=marker();multi.append(new El('path',{fill:'#fa5b27'}),new El('path',{fill:'#45d4f3'}));h.markers.push(multi);
+  const user=new El('div',{class:'ct-user'});user.append(new El('svg',{fill:'#fa5b27'}));h.markers.push(user);
+  h.scan();assert.deepEqual(h.labels(),[]);assert.equal(user.hasAttribute('data-ctip-npc'),false);
+  assert.ok(h.markers.slice(0,-1).every(node=>node.getAttribute('data-ctip-npc')==='check'));
+});
+test('Inline SVG paint and dark outlines are distinguished and a change of fill is reversible',()=>{
+  const h=fixture(),node=marker(),art=new El('path'),outline=new El('path',{fill:'#000000'});
+  art.style.fill='rgba(250, 91, 39, 1)';node.append(art,outline);h.markers.push(node);h.scan();
+  assert.equal(node.getAttribute('data-ctip-npc'),'approach');assert.ok(art.hasAttribute('data-ctip-ink'));
+  assert.equal(outline.hasAttribute('data-ctip-ink'),false);
+  art.style.fill='#4B8B3B';h.scan();assert.equal(node.getAttribute('data-ctip-npc'),'avoid');
+  assert.match(h.toast(),/^AvoidPossible Grinch/);
+  art.style.fill='#58A55C';h.scan();assert.equal(node.getAttribute('data-ctip-npc'),'avoid');
+  art.style.fill='none';h.scan();assert.equal(node.getAttribute('data-ctip-npc'),'check');
+  assert.equal(art.hasAttribute('data-ctip-ink'),false);
+});
+test('Alternate user name fields are used only on records explicitly marked NPC',()=>{
+  const h=fixture();
+  h.map(1,{users:[{id:7,userType:'NPC',username:'Grinch'},{id:8,role:'npc',playername:'Police Officer'},{id:9,username:'Santa'}]});
+  for (const id of [7,8,9])h.markers.push(marker(null,null,null,{'data-id':String(id)}));
+  h.scan();
+  assert.deepEqual(h.labels(),[['avoid','Grinch','In view'],['avoid','Police','In view']]);
+  assert.equal(h.markers[2].getAttribute('data-ctip-npc'),'check');
+});
+
+test('Santa’s main SVG fill works with separately coloured details and preserves their paint',()=>{
+  const h=fixture(),node=marker(),svg=new El('svg',{fill:'#fa5b27'}),detail=new El('path',{fill:'#245a77'});
+  node.append(svg,detail);h.markers.push(node);h.scan();
+  assert.equal(node.style.getPropertyValue('--ctip-highlight'),'#25e687');
+  assert.ok(svg.hasAttribute('data-ctip-ink'));assert.equal(detail.hasAttribute('data-ctip-ink'),false);
 });

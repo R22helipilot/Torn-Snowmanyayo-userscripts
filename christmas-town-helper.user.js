@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Christmas Town Helper — iPad & PC
 // @namespace    steve.ct.helper.ipad
-// @version      4.0.10
+// @version      4.0.11
 // @description  Torn Christmas Town key and chest highlights, colour-coded NPC alerts, Garland and word hints, snow globe guides and local finds. Manual play, no API key.
 // @author       Snowmanyayo [4465060] (adaptation), Hardy [2131687], zstorm [2268511], St_Evil [295065] (original)
 // @license      MIT
@@ -893,6 +893,9 @@ const CT_CSS = `#ctip-root, #ctip-panel { --ctip-bg:#172431;--ctip-card:#213342;
 #ctip-panel .ctip-history { max-height:200px;overflow:auto;padding-left:24px; }
 #ctip-panel .ctip-history li { padding:5px 0; }
 #ctip-panel .ctip-chip { display:inline-block;min-width:30px;text-align:center;padding:5px 7px;border-radius:5px;margin-right:4px; }
+/* Tint only the marker's coloured artwork. Leave the original SVG attributes,
+   transparent areas and dark outlines intact so a redraw can be classified again. */
+.npc[data-ctip-highlight][data-ctip-npc] [data-ctip-ink] { fill:var(--ctip-highlight) !important; }
 .npc[data-ctip-highlight][data-ctip-npc]::after { content:'';position:absolute;left:var(--ctip-npc-x,15px);top:var(--ctip-npc-y,15px);width:30px;height:30px;box-sizing:border-box;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid var(--ctip-highlight);outline:1px solid #102332;box-shadow:0 0 6px var(--ctip-highlight);pointer-events:none;z-index:15; }
 .ctip-pulse .npc[data-ctip-npc]::after { animation:ctip-ring 2s ease-in-out infinite; }
 #ctip-root .ctip-npcs {max-height:106px;overflow:auto;color:var(--ctip-muted);font-size:13px; }
@@ -1262,7 +1265,7 @@ function ctipWordToolsPanel(body,hangman) {
 }
 
 
-const CT_VERSION = '4.0.10';
+const CT_VERSION = '4.0.11';
 const CT_PREFIX = 'ctip:v4:';
 const CT_SETTING_DEFS = [
  ['items','Highlight items','#ffe779'],['gold_chest','Highlight gold chests','#ffe779'],
@@ -1660,10 +1663,11 @@ function ctipNpcMap(map,init) {
     if (!Array.isArray(list)) continue;
     for (const entry of list.slice(0,500)) {
       if (!entry || typeof entry!=='object') continue;
-      if (list===map.users && !(entry.isNPC===true || entry.isNpc===true || entry.npc===true || entry.type==='npc')) continue;
+      if (list===map.users && !(entry.isNPC===true || entry.isNpc===true || entry.npc===true ||
+          [entry.type,entry.role,entry.userType].some(v=>typeof v==='string' && /^npc$/i.test(v)))) continue;
       const id = entry.npcId ?? entry.id;
       const pos = ctipNpcGrid(entry.position?.x,entry.position?.y);
-      s.details.push({id:id==null?'':String(id),pos,labels:[entry.name,entry.npcName,entry.npcType,entry.type],
+      s.details.push({id:id==null?'':String(id),pos,labels:[entry.name,entry.npcName,entry.npcType,entry.type,entry.playername,entry.playerName,entry.username],
         flags:[entry.interactive,entry.isInteractive,entry.canInteract,entry.interactable]});
     }
   }
@@ -1695,12 +1699,17 @@ function ctipNpcAnchor(node) {
 function ctipClearNpcRing(node) {
   if (!node.hasAttribute('data-ctip-npc')) return;
   node.removeAttribute('data-ctip-npc');
+  for (const el of node.querySelectorAll('[data-ctip-ink]')) el.removeAttribute('data-ctip-ink');
   node.style.removeProperty('--ctip-npc-x');node.style.removeProperty('--ctip-npc-y');
 }
-function ctipNpcRing(node,key,action,anchor) {
+function ctipNpcRing(node,key,action,anchor,inks) {
   ctipSetHighlight(node,key,CT_NPC_COLOURS[action]);
   if (!ctipState.prefs[key]) {ctipClearNpcRing(node);return;}
   if (node.getAttribute('data-ctip-npc')!==action) node.setAttribute('data-ctip-npc',action);
+  for (const el of node.querySelectorAll('[data-ctip-ink]')) {
+    if (!inks.has(el)) el.removeAttribute('data-ctip-ink');
+  }
+  for (const el of inks) if (!el.hasAttribute('data-ctip-ink')) el.setAttribute('data-ctip-ink','');
   for (const axis of ['x','y']) {
     const prop = '--ctip-npc-'+axis, value = anchor[axis]+'px';
     if (node.style.getPropertyValue(prop)!==value) node.style.setProperty(prop,value);
@@ -1715,6 +1724,39 @@ function ctipNpcVisible(node,box) {
   if (bounds && box && bounds.width && bounds.height && box.width && box.height &&
       (box.right<=bounds.left || box.bottom<=bounds.top || box.left>=bounds.right || box.top>=bounds.bottom)) return false;
   return true;
+}
+// Read the original SVG value, never the colour applied by this helper.
+function ctipNpcFill(raw) {
+  const fill=(raw || '').trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(fill)) return fill;
+  const rgb=fill.match(/^rgba?\(\s*(\d{1,3})[,\s]+(\d{1,3})[,\s]+(\d{1,3})(?:\s*[,/]\s*1(?:\.0+)?)?\s*\)$/);
+  if (!rgb || rgb.slice(1).some(n=>Number(n)>255)) return '';
+  return '#'+rgb.slice(1).map(n=>Number(n).toString(16).padStart(2,'0')).join('');
+}
+function ctipNpcArtwork(node) {
+  const inks=new Set(),fills=new Set(),primary=new Set();
+  for (const el of node.querySelectorAll('svg[fill],svg [fill],svg[style],svg [style]')) {
+    const fill=ctipNpcFill(el.style?.fill || el.getAttribute('fill'));
+    if (!fill) continue;
+    const [r,g,b]=fill.slice(1).match(/../g).map(n=>parseInt(n,16));
+    if (Math.max(r,g,b)-Math.min(r,g,b)<22) continue;
+    fills.add(fill);inks.add(el);
+    if (el.tagName?.toLowerCase()==='svg' && fill==='#fa5b27') primary.add(el);
+  }
+  // Keep the original Santa signal when an SVG also has coloured details.
+  if (primary.size===1 && fills.size>1) return {inks:primary,fill:'#fa5b27'};
+  // Other multicolour illustrations have no reliable single-colour identity.
+  return {inks:fills.size===1?inks:new Set(),fill:fills.size===1?[...fills][0]:''};
+}
+function ctipGrinchIcon(fill) {
+  if (!fill) return false;
+  if (fill==='#4b8b3b' || fill==='#58a55c') return true;
+  // Only on Torzen Chests, flag a close match to the dark teal figure
+  // pictured next to the Grinch tent as a possibility, never a named match.
+  const title=ctipNpcKey(document.querySelector('.status-title')?.textContent);
+  if ((title || ctipNpcs.map)!=='torzen chests') return false;
+  const [r,g,b]=fill.slice(1).match(/../g).map(n=>parseInt(n,16));
+  return Math.abs(r-57)<=12 && Math.abs(g-125)<=12 && Math.abs(b-103)<=12;
 }
 function ctipNpcIdentity(node,details) {
   const labels = [...(details?.labels || [])], assets = [], flags = [...(details?.flags || [])];
@@ -1750,24 +1792,32 @@ function ctipNpcIdentity(node,details) {
   const police = has(/^(?:(?:elf|christmas|north pole) )?(?:police(?: navidad)? (?:officers?|elf|man|woman|patrol)|police|policeman|policewoman|cop|patrol officer)$/) ||
     (ctipNpcs.map==='police navidad' && has(/^officer$/));
   const twinkle = ctipNpcs.map==='police navidad' && has(/^twinkle(?: toes)?$/);
-  const fill = node.querySelector('svg[fill],svg [fill]')?.getAttribute('fill')?.toLowerCase();
-  const orange = fill==='#fa5b27';
+  const {fill,inks}=ctipNpcArtwork(node);
+  const unnamed=!named.some(k=>!/^(?:npc|character|unknown|interact|talk|speak|\d+)$/.test(k));
+  const misleading=has(/^(?:evil|bad|fake|dark|kidnapped|anti) santa\b|^santa (?:claws|clawz|trap|statue|workshop)\b/);
+  // The classic Santa icon is orange in Torn. Name and danger signals
+  // take priority, including on maps which reuse that colour.
+  const isSanta=!grinch && !police && !twinkle && !misleading && (santa || (unnamed && fill==='#fa5b27'));
+  const possibleGrinch=!grinch && !police && !isSanta && !twinkle && !misleading && unnamed && ctipGrinchIcon(fill);
   const inactive = flags.some(f => /^(?:false|0)$/i.test(String(f))) || node.matches('[aria-disabled="true"],[disabled]');
   const confirmed = flags.some(f => /^(?:true|1)$/i.test(String(f)));
-  const highlight = !grinch && !police && (santa || orange) ? 'highlight_santa' : 'highlight_npc';
+  const highlight=isSanta?'highlight_santa':'highlight_npc';
+  // Identity sets the map colour. Availability only controls notifications.
+  const signal=grinch || police || possibleGrinch ? 'avoid' : isSanta || twinkle ? 'approach' : 'check';
   let advice = null;
   if (!inactive) {
-    if (grinch) advice = ['avoid','Grinch','Protect keys and tickets'];
-    else if (police) advice = ['avoid','Police','Keep clear'];
-    else if (santa && !has(/^(?:evil|bad|fake|dark|kidnapped|anti) santa\b|^santa (?:claws|clawz|trap)$/)) {
-      if (ctipNpcs.emptySantaDay!==new Date().toISOString().slice(0,10)) advice = ['approach','Santa','Daily gift if available'];
-    } else if (twinkle) advice = ['approach','Twinkle Toes','Quest character'];
+    if (grinch) advice = [signal,'Grinch','Protect keys and tickets'];
+    else if (police) advice = [signal,'Police','Keep clear'];
+    else if (possibleGrinch) advice = [signal,'Possible Grinch','Icon colour only'];
+    else if (isSanta) {
+      if (ctipNpcs.emptySantaDay!==new Date().toISOString().slice(0,10)) advice = [signal,'Santa','Daily gift if available'];
+    } else if (twinkle) advice = [signal,'Twinkle Toes','Quest character'];
     else if (confirmed) {
       const name = labels.find(text => typeof text==='string' && text.trim() && text.length<=40 && !/^(?:npc|character|interact|talk|speak)$/i.test(text.trim()));
-      advice = ['check',name?.trim() || 'NPC','Check the prompt'];
-    } else if (orange && !named.some(k => k!=='npc')) advice = ['check','Possible Santa','Colour only'];
+      advice = [signal,name?.trim() || 'NPC','Check the prompt'];
+    }
   }
-  return {highlight,advice,confirmed};
+  return {highlight,signal,inks,advice,confirmed};
 }
 function ctipNpcLocation(player,pos,range) {
   if (!pos) return {text:'In view',distance:Infinity};
@@ -1836,9 +1886,9 @@ function ctipScanNpcs() {
     const id = node.getAttribute('data-npc-id') || node.getAttribute('data-id') || node.id?.match(/^ct(?:User|Npc)(\d+)$/i)?.[1] || '';
     const pos = ctipNpcPosition(node);
     const details = ctipNpcMatch(id,pos);
-    const {highlight,advice,confirmed} = ctipNpcIdentity(node,details);
+    const {highlight,signal,inks,advice,confirmed} = ctipNpcIdentity(node,details);
     const anchor = ctipNpcAnchor(node);
-    ctipNpcRing(node,highlight,advice?.[0] || 'check',anchor);
+    ctipNpcRing(node,highlight,signal,anchor,inks);
     if (!watch || !advice || !ctipNpcVisible(node,anchor.box)) continue;
     const actual = pos || details?.pos;
     const where = ctipNpcLocation(player,actual,prefs.npcRange);
@@ -2563,8 +2613,8 @@ function ctipSettingsPanel(body) {
         ctipState.prefs.npcRange = Number(range.value);ctipSavePrefs();ctipScanNpcs();
       });
       body.append(ctipEl('label',{},'NPC alert range',range),
-        ctipEl('p',{class:'ctip-muted'},'🔴 Avoid · 🟢 Approach · 🟠 Caution. Look for a prompt in Torn to confirm you can interact. Without coordinates, alerts use the visible map.'),
-        ctipEl('p',{class:'ctip-muted'},'Map markers seen at last check · '+ctipNpcs.observed+' NPCs · '+ctipNpcs.nearby.length+' alerts'));
+        ctipEl('p',{class:'ctip-muted'},'🔴 Avoid · 🟢 Approach · 🟠 Caution. Santa stays green after a visit. The colour identifies him even when no gift is available.'),
+        ctipEl('p',{class:'ctip-muted'},'Map markers seen at last check · '+ctipNpcs.observed+' NPCs · '+ctipNpcs.nearby.length+' alert'+(ctipNpcs.nearby.length===1?'':'s')));
     }
   }
   const mapCheck = ctipEl('p',{class:'ctip-muted',role:'status','data-map-check':true},ctipMapCheck());

@@ -53,7 +53,11 @@ An alert appears for about five seconds when a supported character comes into ra
 | --- | --- |
 | **Avoid** in red | Keep clear of the roaming Grinch and recognised police officers. |
 | **Approach** in green | Visit Santa for a daily present if available. Speak to Twinkle Toes for the quest when the helper can identify Police Navidad. |
-| **Caution** in amber | Inspect the game prompt for an unfamiliar interactive NPC. An orange marker alone can suggest a possible Santa. |
+| **Caution** in amber | Inspect the game prompt for an unfamiliar interactive NPC. A different shade of orange is insufficient to identify Santa. |
+
+Santa’s standard orange map icon now appears green. The helper uses the original artwork to recognise him and tints supported single-colour character icons to match the ring. If Torn displays its no-more-presents message, the helper suppresses the gift reminder for the rest of that game day in this tab. **Santa stays green even after a visit.** Green indicates a friendly character and makes no promise of a gift.
+
+A Grinch or police label takes priority over Santa’s colour. A recognised Grinch colour without a name produces a red **Possible Grinch** warning, including a close match to the dark teal marker on Torzen Chests. Colour matches can be wrong on custom maps. Other unidentified markers stay amber.
 
 Open **Settings → NPC alert range** to choose 3, 5 or 7 squares in each direction, or all visible NPCs. The default is 5. A character 2 squares east and 1 north appears as **2 east, 1 north**. These are relative offsets. Walls and other obstacles may block a direct path. An ≈ marks a position inferred from a classic 30-pixel map. If either position is unavailable, the helper uses visible markers and says **In view**.
 
@@ -101,6 +105,8 @@ The script runs only on the www.torn.com Christmas Town page. It uses `unsafeWin
 If automatic hints fail, open Settings and check the map and game reply counts. Try entering the letters in the toolbar. Include the version, device and browser in a report and redact personal information. Never attach a storage export to a public issue.
 
 ## Release history
+
+**4.0.11** keeps Santa green after a visit, recognises his standard icon without a name and separates marker colours from reminders. It also checks additional NPC name fields and labels possible Grinch sightings.
 
 **4.0.10** adds an icon toolbar, brighter Finds rows, matching NPC ring colours, chest pulses and a Gingerbread drag setting. Hangman checks possible hidden spaces in single rows. The storage keys and update addresses are unchanged.
 
