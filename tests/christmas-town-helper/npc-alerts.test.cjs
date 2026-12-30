@@ -1,0 +1,229 @@
+'use strict';
+// Full userscript with a small simulated CT map. No real players, extension,
+// notifications, page actions or external requests are involved.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const source = fs.readFileSync(path.join(__dirname,'../../christmas-town-helper.user.js'),'utf8');
+const cut = source.lastIndexOf('\n})();');
+const exposed = source.slice(0,cut)+
+  'globalThis.api={state:ctipState,npc:ctipNpcs,scan:ctipScanNpcs,reply:ctipOnData,mutate:ctipMutations,visibility:ctipVisibility,'+
+  'position:ctipNpcPosition,locate:ctipNpcLocation,prefs:ctipPrefs,identity:ctipNpcIdentity,tone:fn=>{ctipBeep=fn;}};'+source.slice(cut);
+
+class El {
+  constructor(tagName='div',attrs={},text='') {
+    this.nodeType=1;this.tagName=tagName;this.attrs=attrs;this.id=attrs.id || '';
+    this.txt=text;this.children=[];this.hidden=false;this.excluded=false;
+    this.style={getPropertyValue:k=>this.style[k]||'',setProperty:(k,v)=>{this.style[k]=v;},removeProperty:k=>{delete this.style[k];}};
+  }
+  setAttribute(k,v){this.attrs[k]=String(v);}
+  getAttribute(k){return this.attrs[k]??null;}
+  hasAttribute(k){return k in this.attrs;}
+  removeAttribute(k){delete this.attrs[k];}
+  append(...children){for (const c of children) {c.parent=this;this.children.push(c);}}
+  replaceChildren(...children){this.children=[];this.txt='';this.append(...children);}
+  remove(){if(this.parent) this.parent.children=this.parent.children.filter(n=>n!==this);}
+  get textContent(){return this.txt+this.children.map(c=>c.textContent).join('');}
+  set textContent(t){this.children=[];this.txt=t;}
+  getClientRects(){return this.hidden?[]:[{}];}
+  getBoundingClientRect(){return this.box;}
+  closest(q){
+    if(q.includes('[hidden]')&&this.excluded) return this;
+    if(q.includes('.map-overview'))return this.viewport;
+    if(q==='.npc'&&this.isNpc) return this;
+    return null;
+  }
+  matches(q){
+    if(q.startsWith('button:'))return this.tagName==='button';
+    if(q.includes('[aria-disabled="true"]'))return this.attrs['aria-disabled']==='true';
+    if(q.includes('[data-interactive="true"]'))return this.attrs['data-interactive']==='true';
+    return false;
+  }
+  querySelector(q){
+    if(q.includes('svg[fill]'))return this.children.find(e=>e.tagName==='svg');
+    if(q.includes('npcName'))return this.children.find(e=>e.attrs.class==='npcName');
+    return null;
+  }
+  querySelectorAll(){return this.children;}
+}
+function marker(name,x,y,attrs={}){
+  const el=new El('div',{'class':'ct-user npc',...attrs});
+  el.isNpc=true;
+  if(name) el.setAttribute('title',name);
+  if(x!=null) el.setAttribute('data-grid-x',x);
+  if(y!=null) el.setAttribute('data-grid-y',y);
+  return el;
+}
+function fixture() {
+  const markers=[],tones=[],positions=[],timers=new Map();
+  const area=new El(),title=new El(),santa=new El();
+  let time=100000, next=0;
+  const doc={body:null,visibilityState:'visible',hasFocus:()=>true,
+    querySelectorAll:q=>q.includes('.ct-user.npc')?markers.filter(m=>m.isNpc):q.includes('position___')?positions:[],
+    querySelector:q=>q==='.status-title'?title:q.includes('santaMessageWrapper')?santa:null,
+    getElementById:()=>null,createElement:t=>new El(t),createTextNode:textContent=>({nodeType:3,textContent}),
+    addEventListener(){},removeEventListener(){}};
+  const scope={document:doc,URL,URLSearchParams,location:new URL('https://www.torn.com/christmas_town.php'),
+    localStorage:{getItem:()=>null,setItem(){}},AbortController,console,
+    Date:class extends Date {static now(){return time;}},
+    setTimeout:(fn,ms)=>{timers.set(++next,{fn,ms});return next;},clearTimeout:id=>timers.delete(id)};
+  scope.top=scope.self=scope.window=scope;vm.runInNewContext(exposed,scope);
+  doc.body=new El('body');
+  const api=scope.api;
+  api.state.root={querySelector:q=>q==='.ctip-npcs'?area:null,hidden:false};
+  api.tone(f=>tones.push(f));
+  const player=(x,y)=>{positions[0]=new El('span',{},x+', '+y);};
+  const map=(seq,mapData,action='move')=>api.reply({seq,action,data:{mapData}});
+  const labels=()=>Array.from(api.npc.nearby,item=>[item.action,item.name,item.location]);
+  return {api,markers,doc,area,timers,tones,title,santa,player,map,labels,scan:api.scan,
+    later:ms=>{time+=ms;},toast:()=>api.npc.toast?.textContent || ''};
+}
+test('Santa is friendly and directions use signed coordinates including zero',()=>{
+  const h=fixture();h.player(-2,3);
+  h.markers.push(marker('Santa Claus',0,2));h.scan();
+  assert.deepEqual(h.labels(),[['approach','Santa','2 east, 1 south']]);
+  assert.match(h.toast(),/ApproachSanta.*Daily gift/);
+  assert.equal(h.markers[0].getAttribute('data-ctip-highlight'),'highlight_santa');
+  assert.equal(h.tones.length,0);
+});
+test('Simultaneous hazards rank ahead of Santa and never change the player’s route',()=>{
+  const h=fixture();h.player(3,5);
+  h.markers.push(marker('Santa',3,5),marker('The Grinch',3,7),marker('Elf Police Officer',2,5));h.scan();
+  assert.deepEqual(h.labels(),[['avoid','Police','1 west'],['avoid','Grinch','2 north'],['approach','Santa','Your square']]);
+  assert.match(h.toast(),/^AvoidPolice/);
+  assert.match(h.area.textContent,/ApproachSanta/);
+  assert.equal(h.api.state.network.stats.observed,0);
+});
+test('Recognises identifying artwork and accessible labels, including CSS modules and sprites',()=>{
+  for(const [tag,attrs,text,name] of [
+    ['img',{src:'/images/christmas_town/npc/grinch.png?v=5'},'','Grinch'],
+    ['img',{alt:'Evil-Grinch'},'','Grinch'],['svg',{'aria-label':'Police Officer'},'','Police'],
+    ['div',{class:'npcSanta___71x'},'','Santa'],['title',{},'Santa Claus','Santa'],
+    ['use',{href:'#icon-grinch'},'','Grinch'],['div',{class:'npcName'},'Police Navidad Officer','Police']]){
+    const h=fixture(),n=marker();n.append(new El(tag,attrs,text));h.markers.push(n);h.scan();
+    assert.equal(h.labels()[0]?.[1],name);
+  }
+});
+test('A colour by itself is uncertain. Explicit Grinch evidence beats an orange marker',()=>{
+  const h=fixture(),n=marker();n.append(new El('svg',{fill:'#FA5B27'}));h.markers.push(n);h.scan();
+  assert.deepEqual(h.labels(),[['check','Possible Santa','In view']]);
+  n.setAttribute('aria-label','Grinch');h.scan();
+  assert.deepEqual(h.labels(),[['avoid','Grinch','In view']]);
+  assert.equal(n.getAttribute('data-ctip-highlight'),'highlight_npc');
+});
+test('Avoids map titles, minigame names, players and false matches in similar words',()=>{
+  const h=fixture();h.markers.push(new El('div',{class:'ct-user',title:'Santa'}));
+  for(const name of ['Santa Claws','Kidnapped Santa','Police Navidad','Santa’s workshop','Santa Claus statue','Grinchy','Santa Clawz','Elf'])h.markers.push(marker(name));
+  h.scan();assert.deepEqual(h.labels(),[]);assert.equal(h.toast(),'');
+});
+test('Unknown NPCs get neutral advice only with an interaction signal',()=>{
+  const h=fixture(),node=marker('Mysterious Elf',4,-2);h.markers.push(node);h.scan();
+  assert.deepEqual(h.labels(),[]);
+  node.setAttribute('data-interactive','true');h.scan();
+  assert.deepEqual(h.labels(),[['check','Mysterious Elf','In view · 4, -2']]);
+  assert.match(h.toast(),/Interaction shown/);
+  node.setAttribute('data-can-interact','false');h.scan();assert.equal(h.toast(),'');
+});
+test('Hidden, disabled, off-map, excluded and non-interactive markers do not raise notifications',()=>{
+  const h=fixture();
+  const nodes=Array.from({length:6},(_,i)=>marker('Santa',i,1));
+  nodes[0].hidden=true;nodes[1].setAttribute('aria-disabled','true');nodes[2].excluded=true;
+  nodes[3].setAttribute('data-interactive','false');nodes[4].style.opacity='0';
+  nodes[5].box={top:8,left:101,right:120,bottom:28,width:19,height:20};
+  nodes[5].viewport={getBoundingClientRect:()=>({top:0,left:0,right:100,bottom:100,width:100,height:100})};
+  h.markers.push(...nodes);h.scan();assert.deepEqual(h.labels(),[]);
+});
+test('The square range includes its boundary and supports all visible markers',()=>{
+  const h=fixture();h.player(10,10);h.markers.push(marker('Police',15,15),marker('Grinch',16,10));h.scan();
+  assert.deepEqual(h.labels(),[['avoid','Police','5 east, 5 north']]);
+  h.api.state.prefs.npcRange=3;h.scan();assert.equal(h.toast(),'');
+  h.api.state.prefs.npcRange=0;h.scan();assert.equal(h.labels().length,2);
+});
+test('Classical 30px transforms are estimates and animated or scaled positions are not invented',()=>{
+  const h=fixture();h.player(2,2);const n=marker('Grinch');h.markers.push(n);
+  for(const transform of ['translate(0px, -120px)','translate3d(0px,-120px,0px)','matrix(1, 0, 0, 1, 0, -120)']){
+    n.style.transform=transform;h.scan();assert.equal(h.labels()[0][2],'≈ 2 west, 2 north');
+  }
+  for(const transform of ['translate(1.5px, -120px)','scale(2)','translate(15%,20%)','matrix(2,0,0,2,0,0)']){
+    n.style.transform=transform;h.scan();assert.equal(h.labels()[0][2],'In view');
+  }
+});
+test('Matched replies may enrich visible markers. Ordinary users and server-only NPCs cannot raise an alert',()=>{
+  const h=fixture();
+  h.map(2,{position:{x:-1,y:2},npcs:[{id:11,name:'Grinch',position:{x:1,y:3}}],users:[{id:22,name:'Santa',position:{x:4,y:5}}]});
+  h.scan();assert.deepEqual(h.labels(),[]);
+  h.markers.push(marker(null,4,5,{'data-id':'22'}),marker(null,null,null,{'data-id':'11'}));
+  h.scan();assert.deepEqual(h.labels(),[['avoid','Grinch','2 east, 1 north']]);
+  h.map(1,{npcs:[{id:11,name:'Santa'}]});h.scan();assert.equal(h.labels()[0][1],'Grinch');
+  h.map(3,{npcs:[{id:11,name:'Grinch',canInteract:false}]});h.scan();assert.deepEqual(h.labels(),[]);
+});
+test('Twinkle Toes advice is specific to Police Navidad and resets on entering another map',()=>{
+  const h=fixture();h.markers.push(marker('Twinkle Toes',0,0));
+  h.map(1,{mapName:'Police Navidad'},'initMap');h.scan();assert.equal(h.labels()[0][0],'approach');
+  h.map(2,{},'initMap');h.scan();assert.deepEqual(h.labels(),[]);
+});
+test('Moving the same NPC updates the alert without restarting the timer or repeating audio',()=>{
+  const h=fixture();h.player(0,0);h.api.state.audioReady=true;h.api.state.prefs.npcSound=true;
+  h.markers.push(marker('Grinch',0,2));h.scan();
+  const timer=h.api.npc.timer;
+  h.later(3000);h.markers[0].setAttribute('data-grid-y','3');h.scan();h.scan();
+  assert.equal(h.api.npc.timer,timer);assert.match(h.toast(),/3 north/);assert.deepEqual(h.tones,[430]);
+  h.timers.get(timer).fn();assert.equal(h.toast(),'');assert.match(h.area.textContent,/Grinch/);
+  h.markers.length=0;h.scan();assert.equal(h.labels().length,0);
+  h.markers.push(marker('Grinch',0,4));h.scan();assert.equal(h.toast(),'');
+  h.markers.length=0;h.scan();h.later(14000);h.markers.push(marker('Grinch',-1,2));h.scan();
+  assert.deepEqual(h.tones,[430,430]);
+});
+test('Changing the NPC setting leaves old highlight, item and find settings intact',()=>{
+  const h=fixture();h.markers.push(marker('Santa'));h.scan();
+  h.api.state.prefs.npcAlerts=false;h.scan();assert.equal(h.toast(),'');assert.equal(h.area.hidden,true);
+  assert.equal(h.markers[0].getAttribute('data-ctip-highlight'),'highlight_santa');
+  const p=h.api.prefs({items:false,sound:true,npcRange:100,npcSound:'yes'});
+  assert.ok(p.npcAlerts && p.sound && !p.npcSound && !p.items);assert.equal(p.npcRange,5);
+  assert.equal(Object.keys(h.api.state.finds.items).length,0);
+});
+test('Closing the map view, entering Snowball Shooter or deactivating the tab clears the alert',()=>{
+  const h=fixture();h.markers.push(marker('Grinch'));h.scan();assert.ok(h.toast());
+  h.title.textContent='Snowball Shooter';h.scan();assert.equal(h.toast(),'');assert.equal(h.area.hidden,true);
+  h.title.textContent='';h.later(13000);h.scan();assert.ok(h.toast());
+  h.doc.visibilityState='hidden';h.api.visibility();assert.equal(h.toast(),'');
+});
+test('An explicit no-more-presents message stops Santa advice for the remainder of the page day',()=>{
+  const h=fixture();h.markers.push(marker('Santa'));h.scan();assert.ok(h.toast());
+  h.santa.textContent='There are no more presents for you today.';h.scan();h.santa.textContent='';h.scan();
+  assert.equal(h.toast(),'');assert.deepEqual(h.labels(),[]);
+});
+test('NPC style movement requests a refresh but helper UI changes do not create a loop',()=>{
+  const h=fixture(),node=marker('Police');
+  const mutation=target=>h.api.mutate([{target,attributeName:'style',addedNodes:[],removedNodes:[]}]);
+  mutation(h.area);assert.equal(h.timers.size,0);
+  mutation(node);assert.equal(h.timers.size,1);mutation(node);assert.equal(h.timers.size,1);
+});
+test('A live marker wins over an older position from a matching reply',()=>{
+  const h=fixture();h.player(0,0);
+  h.map(2,{npcs:[{id:11,name:'Grinch',position:{x:2,y:3}}]});
+  const node=marker(null,1,0,{'data-npc-id':'11'});h.markers.push(node);h.scan();
+  assert.equal(h.labels()[0][2],'1 east');
+  node.setAttribute('data-grid-x','-3');h.scan();assert.equal(h.labels()[0][2],'3 west');
+  node.setAttribute('data-grid-x','-6');h.scan();assert.equal(h.toast(),'');
+});
+test('A nested interaction control matters, including an explicit disabled state',()=>{
+  const h=fixture(),n=marker('Elf'),button=new El('button');n.append(button);h.markers.push(n);h.scan();
+  assert.equal(h.labels()[0][0],'check');button.setAttribute('disabled','');n.setAttribute('title','Santa');
+  h.scan();assert.deepEqual(h.labels(),[]);
+  button.removeAttribute('disabled');button.setAttribute('data-interactable','false');h.scan();
+  assert.deepEqual(h.labels(),[]);
+});
+test('New maps with matching markers receive their own warning',()=>{
+  const h=fixture();h.markers.push(marker('Grinch'));h.map(1,{},'initMap');h.scan();
+  const old=h.api.npc.timer;h.map(2,{},'initMap');h.scan();
+  assert.ok(h.toast());assert.ok(old!==h.api.npc.timer);
+});
+test('An unlabelled span can identify the Grinch while the ordinary status area is open',()=>{
+  const h=fixture(),npc=marker();npc.append(new El('span',{},'The Grinch'));
+  h.title.textContent='Status Area';h.markers.push(npc);h.scan();
+  assert.deepEqual(h.labels(),[['avoid','Grinch','In view']]);
+  h.title.textContent='Gingerbread Men';h.scan();assert.equal(h.toast(),'');
+});

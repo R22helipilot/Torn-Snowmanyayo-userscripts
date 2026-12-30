@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Christmas Town Helper — iPad & PC
 // @namespace    steve.ct.helper.ipad
-// @version      4.0.8
-// @description  Torn Christmas Town map highlights, nearby items, Garland highlights, chest and word hints, snow globe guides and local finds. Manual play, no API key.
+// @version      4.0.9
+// @description  Torn Christmas Town map highlights, nearby items, NPC alerts, Garland highlights, chest and word hints, snow globe guides and local finds. Manual play, no API key.
 // @author       Snowmanyayo [4465060] (adaptation), Hardy [2131687], zstorm [2268511], St_Evil [295065] (original)
 // @license      MIT
 // @match        https://www.torn.com/christmas_town.php*
@@ -874,6 +874,16 @@ const CT_CSS = `#ctip-root, #ctip-panel { --ctip-bg:#172431;--ctip-card:#213342;
 #ctip-panel .ctip-history { max-height:200px;overflow:auto;padding-left:24px; }
 #ctip-panel .ctip-history li { padding:5px 0; }
 #ctip-panel .ctip-chip { display:inline-block;min-width:30px;text-align:center;padding:5px 7px;border-radius:5px;margin-right:4px; }
+#ctip-root .ctip-npcs { margin-top:6px;max-height:106px;overflow:auto;color:var(--ctip-muted);font-size:13px; }
+#ctip-npc-toast { pointer-events:none !important;position:fixed;z-index:2147482999;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(480px,calc(100vw - 28px));display:grid;gap:4px;box-sizing:border-box;font:15px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;box-shadow:0 4px 18px #0006;border-radius:10px; }
+#ctip-npc-toast * { pointer-events:none !important;box-sizing:border-box; }
+#ctip-root .ctip-npc-line,#ctip-npc-toast .ctip-npc-line { --signal:#ffda7d;display:flex;gap:4px 9px;align-items:center;flex-wrap:wrap;padding:7px 10px;background:#2e2a20;color:#fff;border-left:4px solid var(--signal);border-radius:8px;text-shadow:none;overflow-wrap:anywhere; }
+#ctip-root .ctip-npc-line + .ctip-npc-line { margin-top:4px; }
+#ctip-root [data-advice="approach"],#ctip-npc-toast [data-advice="approach"] { --signal:#86f0b0;background:#12382d; }
+#ctip-root [data-advice="avoid"],#ctip-npc-toast [data-advice="avoid"] { --signal:#ffabb0;background:#4b1d29; }
+#ctip-root .ctip-npc-line b,#ctip-npc-toast .ctip-npc-line b { color:var(--signal);text-transform:uppercase;letter-spacing:.04em;font-weight:750; }
+#ctip-root .ctip-npc-line small,#ctip-npc-toast .ctip-npc-line small { color:#e1e7ed;font-size:12px; }
+#ctip-npc-toast .ctip-npc-line span { font-weight:600; }
 #ctip-root .ctip-nearby { display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px; }
 #ctip-root .ctip-nearby > section { background:var(--ctip-card);border-radius:8px;padding:7px 9px;min-width:0; }
 #ctip-root .ctip-nearby ul { padding:0;list-style:none;max-height:110px;overflow:auto;margin:4px 0; }
@@ -1145,20 +1155,22 @@ function ctipWordToolsPanel(body,hangman) {
 }
 
 
-const CT_VERSION = '4.0.8';
+const CT_VERSION = '4.0.9';
 const CT_PREFIX = 'ctip:v4:';
 const CT_SETTING_DEFS = [
  ['items','Highlight items','#ffe779'],['gold_chest','Highlight gold chests','#ffe779'],
  ['silver_chest','Highlight silver chests','#c8ddf3'],['bronze_chest','Highlight bronze chests','#eab47b'],
  ['combo_chest','Highlight combination chests','#dfb4ff'],['chest_keys','Highlight keys','#a8ecb6'],
  ['highlight_santa','Highlight Santa','#ff884e'],['highlight_npc','Highlight other NPCs','#ff884e'],
+ ['npcAlerts','Nearby NPC alerts'],['npcSound','NPC alert sound'],
  ['wreath','Wreath visual helper'],['snowball_shooter','Snowball visual helper'],['santa_clawz','Santa Claws visual helper'],
  ['word_fixer','Word Fixer suggestions'],['hangman','Hangman suggestions'],['typoGame','Typocalypse word display'],
  ['garland','Garland Assembly highlights'],['pulse','Animated highlight rings'],['sound','Item alert sound'],
  ['expanded','Larger map (experimental)'],['extraMask','Extra mask removal'],['frame','Mask the expanded map edges']
 ];
-const CT_DEFAULTS = Object.fromEntries(CT_SETTING_DEFS.map(([key]) => [key,!['pulse','sound','expanded','extraMask','frame'].includes(key)]));
+const CT_DEFAULTS = Object.fromEntries(CT_SETTING_DEFS.map(([key]) => [key,!['pulse','sound','npcSound','expanded','extraMask','frame'].includes(key)]));
 CT_DEFAULTS.colours = Object.fromEntries(CT_SETTING_DEFS.filter(x => x[2]).map(([key,,colour]) => [key,colour]));
+CT_DEFAULTS.npcRange = 5;
 CT_DEFAULTS.guide = 0;
 CT_DEFAULTS.customWords = [];
 let ctipStorageOK = true;
@@ -1184,6 +1196,7 @@ function ctipPrefs(raw) {
   for (const key of Object.keys(result.colours)) {
     if (/^#[0-9a-f]{6}$/i.test(raw.colours?.[key] || '')) result.colours[key] = raw.colours[key];
   }
+  if ([0,3,5,7].includes(raw.npcRange)) result.npcRange = raw.npcRange;
   if (Number.isInteger(raw.guide) && CT_GUIDES[raw.guide]) result.guide = raw.guide;
   if (Array.isArray(raw.customWords)) result.customWords = [...new Set(raw.customWords.filter(x => typeof x === 'string' && /^[a-z]+(?: [a-z]+)*$/i.test(x) && x.length <= 60).map(x => x.toLowerCase()))].slice(0,500);
   return result;
@@ -1316,12 +1329,247 @@ function ctipHighlight() {
     icons.push({...info,...ctipIconPosition(node,img),chest:info.rank <= 4});
   });
   ctipSyncIcons(icons,icons.length > 0 || Boolean(document.querySelector('.items-layer') || document.querySelector('.map-overview #world')));
-  document.querySelectorAll('.ct-user.npc').forEach(node => {
-    const svg = node.querySelector('svg[fill],svg [fill]');
-    const fill = svg?.getAttribute('fill')?.toLowerCase();
-    const namedSanta = /\bsanta\b/i.test([node.getAttribute('title'),node.getAttribute('aria-label')].filter(Boolean).join(' '));
-    ctipSetHighlight(node,namedSanta || fill === '#fa5b27' ? 'highlight_santa' : 'highlight_npc');
-  });
+  ctipScanNpcs();
+}
+// NPC advice is limited to markers on the visible CT map. A map reply may
+// clarify the position or name of a marker but cannot create an alert alone.
+const CT_NPC_SELECTOR = '.ct-user.npc, .users-layer .npc';
+const CT_NPC_IGNORE = '[hidden],[aria-hidden="true"],#ctip-root,#ctip-panel,[class*="ctMiniGameWrapper"],.items-layer,[class*="chat" i]';
+const CT_NPC_LABELS = {avoid:'Avoid',approach:'Approach',check:'Check'};
+const CT_NPC_ORDER = {avoid:0,approach:1,check:2};
+const ctipNpcs = {
+  player:null,map:'',details:[],nearby:[],signature:'',present:new Set(),alerts:new Map(),
+  toast:null,timer:null,toastKeys:new Set(),lastTone:0,observed:0,emptySantaDay:''
+};
+function ctipNpcGrid(x,y,estimated=false) {
+  const valid = v => (typeof v==='number' || typeof v==='string') && /^-?\d{1,7}$/.test(String(v));
+  return valid(x) && valid(y) ? {x:Number(x),y:Number(y),estimated} : null;
+}
+function ctipNpcPosition(node) {
+  for (const prefix of ['data-grid-','data-']) {
+    const grid = ctipNpcGrid(node.getAttribute(prefix+'x'),node.getAttribute(prefix+'y'));
+    if (grid) return grid;
+  }
+  const transform = (node.style?.transform || '').trim();
+  if (!transform || transform==='none') {
+    const icon = ctipIconPosition(node,node);
+    return ctipNpcGrid(icon.x,icon.y,true);
+  }
+  const move = transform.match(/^translate(3d)?\(\s*(-?\d+(?:\.\d+)?)px\s*,\s*(-?\d+(?:\.\d+)?)px\s*(,\s*0(?:px)?\s*)?\)$/i);
+  const matrix = transform.match(/^matrix\(\s*1\s*,\s*0\s*,\s*0\s*,\s*1\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)$/i);
+  if (!matrix && (!move || Boolean(move[1])!==Boolean(move[4]))) return null;
+  const x = Number(matrix ? matrix[1] : move[2])/30;
+  const y = -Number(matrix ? matrix[2] : move[3])/30;
+  // Intermediate animation positions are unreliable.
+  return ctipNpcGrid(x,y,true);
+}
+function ctipNpcPlayer() {
+  for (const node of document.querySelectorAll('#christmastownroot span[class*="position___"], #ct-wrap span[class*="position___"], .ct-wrap span[class*="position___"]')) {
+    if (node.closest(CT_NPC_IGNORE) || (node.getClientRects && !node.getClientRects().length)) continue;
+    const m = node.textContent?.trim().match(/^\[?\s*(-?\d+)\s*,\s*(-?\d+)\s*\]?$/);
+    if (m) return ctipNpcGrid(m[1],m[2]);
+  }
+  return ctipNpcs.player;
+}
+function ctipNpcKey(value) {
+  if (typeof value!=='string' || value.length>100) return '';
+  return value.replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase().trim()
+    .replace(/[_-]+/g,' ').replace(/\s+/g,' ').replace(/^(?:(?:npc|character|icon|avatar|talk to|speak to|interact with|the)[: ]+\s*)+/,'')
+    .replace(/ (?:npc|icon|avatar|sprite|idle|walking|left|right|front|back|up|down|\d+)$/,'').trim();
+}
+function ctipNpcMap(map,init) {
+  const s = ctipNpcs;
+  if (init) {
+    s.alerts.clear();s.present.clear();s.signature='';s.map='';ctipNpcDismiss();
+  }
+  const p = map?.position || map?.user?.position || map?.player?.position;
+  s.player = ctipNpcGrid(p?.x,p?.y);
+  const name = map?.mapName || map?.map?.name;
+  const id = map?.mapID || map?.mapId || map?.map?.id;
+  if (name || id) s.map = id==='61c618fdde77a73e6f726897' ? 'police navidad' : ctipNpcKey(name);
+  s.details = [];
+  for (const list of [map?.npcs,map?.users]) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list.slice(0,500)) {
+      if (!entry || typeof entry!=='object') continue;
+      if (list===map.users && !(entry.isNPC===true || entry.isNpc===true || entry.npc===true || entry.type==='npc')) continue;
+      const id = entry.npcId ?? entry.id;
+      const pos = ctipNpcGrid(entry.position?.x,entry.position?.y);
+      s.details.push({id:id==null?'':String(id),pos,labels:[entry.name,entry.npcName,entry.npcType,entry.type],
+        flags:[entry.interactive,entry.isInteractive,entry.canInteract,entry.interactable]});
+    }
+  }
+}
+function ctipNpcMatch(id,pos) {
+  if (!id && !pos) return null;
+  const matches = ctipNpcs.details.filter(row => id && row.id ? id===row.id :
+    pos && row.pos && pos.x===row.pos.x && pos.y===row.pos.y);
+  return matches.length===1 ? matches[0] : null;
+}
+function ctipNpcVisible(node) {
+  if (node.closest(CT_NPC_IGNORE) || node.closest('.npc .npc') || node.getClientRects?.().length===0) return false;
+  const style = document.defaultView?.getComputedStyle(node) || node.style;
+  if (style?.display==='none' || style?.visibility==='hidden' || style?.opacity==='0') return false;
+  const map = node.closest('.map-overview, .user-map-container');
+  const bounds = map?.getBoundingClientRect?.(), box = node.getBoundingClientRect?.();
+  if (bounds && box && bounds.width && bounds.height && box.width && box.height &&
+      (box.right<=bounds.left || box.bottom<=bounds.top || box.left>=bounds.right || box.top>=bounds.bottom)) return false;
+  return true;
+}
+function ctipNpcIdentity(node,details) {
+  const labels = [...(details?.labels || [])], assets = [], flags = [...(details?.flags || [])];
+  const parts = [node,...node.querySelectorAll('img,svg,title,use,button,[role="button"],[class],[title],[aria-label],[data-name],[data-npc-name],[data-npc-type],[data-interactive],[data-can-interact],[data-interactable],[style*="url("]')];
+  for (const el of parts.slice(0,45)) {
+    const attr = key => el.getAttribute(key);
+    labels.push(attr('data-npc-name'),attr('data-npc-type'),attr('data-name'),attr('title'),attr('aria-label'),attr('alt'));
+    if (el.tagName?.toLowerCase()==='title') labels.push(el.textContent);
+    flags.push(attr('data-interactive'),attr('data-can-interact'),attr('data-interactable'));
+    if (el.tagName?.toLowerCase()==='button' || attr('role')==='button') {
+      flags.push(!el.hasAttribute('disabled') && attr('aria-disabled')!=='true');
+    }
+    const classes = (attr('class') || '').split(/\s+/);
+    for (const cls of classes) assets.push(cls.split('___')[0]);
+    for (const raw of [attr('src'),attr('href'),attr('xlink:href'),el.style?.backgroundImage]) {
+      if (!raw || raw.length>500 || raw.startsWith('data:')) continue;
+      const path = raw.replace(/^url\(["']?|["']?\)$/g,'').split('?')[0];
+      assets.push(path.split(/[/#]/).pop().replace(/\.(?:png|svg|gif|webp|jpe?g)$/i,''));
+      const folder = path.match(/\/(?:npcs?|characters?)\/([^/]+)\//i);
+      if (folder) assets.push(folder[1]);
+    }
+  }
+  const label = node.querySelector('[class*="npcName"],[class*="npc-name"],[class^="name___"]')?.textContent;
+  if (label) labels.push(label);
+  // Some map versions put the name in a plain span without a title.
+  const plain = node.textContent?.trim();
+  if (plain && plain.length<=48 && !node.querySelector('script,style')) labels.push(plain);
+  const named = labels.map(ctipNpcKey).filter(Boolean);
+  const keys = new Set([...named,...assets.map(ctipNpcKey)].filter(Boolean));
+  const has = pattern => [...keys].some(key => pattern.test(key));
+  const santa = has(/^(?:santa|santa claus|father christmas)$/);
+  const grinch = has(/^(?:evil )?grinch$/);
+  const police = has(/^(?:(?:elf|christmas|north pole) )?(?:police(?: navidad)? (?:officers?|elf|man|woman|patrol)|police|policeman|policewoman|cop|patrol officer)$/) ||
+    (ctipNpcs.map==='police navidad' && has(/^officer$/));
+  const twinkle = ctipNpcs.map==='police navidad' && has(/^twinkle(?: toes)?$/);
+  const fill = node.querySelector('svg[fill],svg [fill]')?.getAttribute('fill')?.toLowerCase();
+  const orange = fill==='#fa5b27';
+  const inactive = flags.some(f => /^(?:false|0)$/i.test(String(f))) || node.matches('[aria-disabled="true"],[disabled]');
+  const confirmed = flags.some(f => /^(?:true|1)$/i.test(String(f)));
+  const highlight = !grinch && !police && (santa || orange) ? 'highlight_santa' : 'highlight_npc';
+  let advice = null;
+  if (!inactive) {
+    if (grinch) advice = ['avoid','Grinch','Protect keys and tickets'];
+    else if (police) advice = ['avoid','Police','Keep clear'];
+    else if (santa && !has(/^(?:evil|bad|fake|dark|kidnapped|anti) santa\b|^santa (?:claws|clawz|trap)$/)) {
+      if (ctipNpcs.emptySantaDay!==new Date().toISOString().slice(0,10)) advice = ['approach','Santa','Daily gift if available'];
+    } else if (twinkle) advice = ['approach','Twinkle Toes','Quest character'];
+    else if (confirmed) {
+      const name = labels.find(text => typeof text==='string' && text.trim() && text.length<=40 && !/^(?:npc|character|interact|talk|speak)$/i.test(text.trim()));
+      advice = ['check',name?.trim() || 'NPC','Check the prompt'];
+    } else if (orange && !named.some(k => k!=='npc')) advice = ['check','Possible Santa','Colour only'];
+  }
+  return {highlight,advice,confirmed};
+}
+function ctipNpcLocation(player,pos,range) {
+  if (!pos) return {text:'In view',distance:Infinity};
+  const approx = pos.estimated?'≈ ':'';
+  if (!player) return {text:'In view · '+approx+pos.x+', '+pos.y,distance:Infinity};
+  const dx = pos.x-player.x, dy = pos.y-player.y, distance = Math.max(Math.abs(dx),Math.abs(dy));
+  if (range && distance>range) return null;
+  const parts = [];
+  if (dx) parts.push(Math.abs(dx)+(dx>0?' east':' west'));
+  if (dy) parts.push(Math.abs(dy)+(dy>0?' north':' south'));
+  return {distance,text:approx+(parts.join(', ') || 'Your square')};
+}
+function ctipNpcDismiss() {
+  clearTimeout(ctipNpcs.timer);ctipNpcs.timer = null;
+  ctipNpcs.toastKeys.clear();
+  ctipNpcs.toast?.remove();ctipNpcs.toast = null;
+}
+function ctipNpcLine(row) {
+  return ctipEl('div',{class:'ctip-npc-line','data-advice':row.action},
+    ctipEl('b',{},CT_NPC_LABELS[row.action]),ctipEl('span',{},row.name+' · '+row.location),
+    ctipEl('small',{},row.reason));
+}
+function ctipNpcAnnounce(rows) {
+  const s = ctipNpcs, now = Date.now(), keys = new Set(rows.map(row => row.key));
+  const fresh = rows.filter(row => !s.present.has(row.key) && (s.alerts.get(row.key) || 0)<=now);
+  s.present = keys;
+  for (const [key,end] of s.alerts) if (end<=now) s.alerts.delete(key);
+  if (!rows.length) {ctipNpcDismiss();return;}
+  if (fresh.length) {
+    for (const row of fresh) s.alerts.set(row.key,now+12000);
+    ctipNpcDismiss();
+    // Always put an existing danger ahead of a new friendly arrival.
+    const show = [...new Set([rows[0],...fresh])].slice(0,2);
+    s.toastKeys = new Set(show.map(row => row.key));
+    s.toast = ctipEl('aside',{id:'ctip-npc-toast',role:'status','aria-live':'polite','aria-atomic':'true'});
+    document.body.append(s.toast);
+    s.timer = setTimeout(ctipNpcDismiss,5200);
+    if (ctipState.prefs.npcSound && ctipState.audioReady && now-s.lastTone>1800) {
+      ctipBeep(rows[0].action==='avoid'?430:1000);s.lastTone = now;
+    }
+  }
+  if (s.toast) {
+    const shown = rows.filter(row => s.toastKeys.has(row.key));
+    if (!shown.length) ctipNpcDismiss();
+    else {
+      // A moving character updates visually without a new voice announcement on each step.
+      if (!fresh.length) s.toast.setAttribute('aria-live','off');
+      s.toast.replaceChildren(...shown.map(ctipNpcLine));
+    }
+  }
+}
+function ctipScanNpcs() {
+  const s = ctipNpcs, prefs = ctipState.prefs;
+  const area = ctipState.root?.querySelector('.ctip-npcs');
+  const enabled = prefs.npcAlerts && area && document.body && !ctipState.root.hidden && ctipActive();
+  const inGame = enabled && ctipGameActive(false);
+  const watch = enabled && !inGame;
+  const rows = [], keys = new Set(), counts = new Map();
+  const markers = document.querySelectorAll(CT_NPC_SELECTOR);
+  s.observed = markers.length;
+  const player = watch && markers.length ? ctipNpcPlayer() : null;
+  if (watch && /no more presents for you today/i.test(document.querySelector('[class*="santaMessageWrapper"] .paragraph')?.textContent || '')) {
+    s.emptySantaDay = new Date().toISOString().slice(0,10);
+  }
+  for (const node of markers) {
+    const id = node.getAttribute('data-npc-id') || node.getAttribute('data-id') || node.id?.match(/^ct(?:User|Npc)(\d+)$/i)?.[1] || '';
+    const pos = ctipNpcPosition(node);
+    const details = ctipNpcMatch(id,pos);
+    const {highlight,advice,confirmed} = ctipNpcIdentity(node,details);
+    ctipSetHighlight(node,highlight);
+    if (!watch || !advice || !ctipNpcVisible(node)) continue;
+    const actual = pos || details?.pos;
+    const where = ctipNpcLocation(player,actual,prefs.npcRange);
+    if (!where) continue;
+    const [action,name,reason] = advice;
+    const group = action+'|'+name;
+    const marker = group+'|'+(id || (actual && actual.x+','+actual.y) || rows.length);
+    if (keys.has(marker)) continue;
+    keys.add(marker);
+    const index = (counts.get(group) || 0)+1;counts.set(group,index);
+    // Position changes must not sound like a new encounter.
+    rows.push({key:group+'|'+(id?'id'+id:index),action,name,reason:confirmed && action!=='avoid'?'Interaction shown':reason,
+      location:where.text,distance:where.distance});
+  }
+  if (!area) return;
+  area.hidden = !watch;
+  rows.sort((a,b) => CT_NPC_ORDER[a.action]-CT_NPC_ORDER[b.action] || a.distance-b.distance || a.name.localeCompare(b.name));
+  s.nearby = rows;
+  const signature = JSON.stringify([Boolean(watch),prefs.npcRange,rows]);
+  if (s.signature===signature && (!watch || area.textContent)) return;
+  s.signature = signature;
+  if (!watch) {ctipNpcDismiss();s.present.clear();return;}
+  if (rows.length) area.replaceChildren(...rows.map(ctipNpcLine));
+  else ctipText(area,'NPC alerts · '+(prefs.npcRange?'Range '+prefs.npcRange+' squares':'Visible map')+' · No current alerts');
+  ctipNpcAnnounce(rows);
+}
+
+function ctipNpcEnableOnTap(event) {
+  if (!event.isTrusted || !ctipState.prefs.npcAlerts || !ctipState.prefs.npcSound || !ctipActive() ||
+      ctipState.audio?.state==='running' || !event.target?.closest?.('#ct-wrap,.ct-wrap,#christmastownroot') ||
+      event.target.closest('#ctip-panel,#ctip-root')) return;
+  ctipEnableAudio(false);
 }
 function ctipAddStyles() {
   if (document.getElementById('ctip-style')) return;
@@ -1352,7 +1600,7 @@ function ctipRoot() {
       root.querySelector('.ctip-nearby').hidden = hide;
       event.currentTarget.textContent = hide ? 'Show details' : 'Hide details';
     }));
-    root.append(bar,ctipEl('div',{class:'ctip-status ctip-muted',role:'status'}),ctipEl('div',{class:'ctip-nearby'}),ctipEl('div',{class:'ctip-game',hidden:true,'aria-live':'polite'}));
+    root.append(bar,ctipEl('div',{class:'ctip-status ctip-muted',role:'status'}),ctipEl('div',{class:'ctip-npcs',hidden:true,'aria-label':'Nearby NPCs'}),ctipEl('div',{class:'ctip-nearby'}),ctipEl('div',{class:'ctip-game',hidden:true,'aria-live':'polite'}));
     ctipState.root = root;
     ctipPaintFinds();ctipRenderNearby();ctipRenderGame();
   }
@@ -1955,8 +2203,19 @@ function ctipSettingsPanel(body) {
     input.addEventListener('change',() => {
       ctipState.prefs[key] = input.checked;ctipSavePrefs();ctipApplyPrefs();
       if (key === 'expanded' || key === 'extraMask' || key === 'frame') ctipText(mapCheck,ctipMapCheck());
-      if (key === 'sound' && input.checked) ctipEnableAudio();
+      if ((key === 'sound' || key === 'npcSound') && input.checked) ctipEnableAudio();
     });body.append(row);
+    if (key==='npcSound') {
+      const range = ctipEl('select',{'aria-label':'NPC alert range'});
+      for (const n of [3,5,7,0]) range.append(ctipEl('option',{value:n},n?n+' squares in each direction':'All visible NPCs'));
+      range.value = String(ctipState.prefs.npcRange);
+      range.addEventListener('change',() => {
+        ctipState.prefs.npcRange = Number(range.value);ctipSavePrefs();ctipScanNpcs();
+      });
+      body.append(ctipEl('label',{},'NPC alert range',range),
+        ctipEl('p',{class:'ctip-muted'},'Red means avoid. Green suggests an approach. Amber means check first. Look for a prompt in Torn to confirm you can interact. Without coordinates, alerts use the visible map.'),
+        ctipEl('p',{class:'ctip-muted'},'Map markers seen at last check · '+ctipNpcs.observed+' NPCs · '+ctipNpcs.nearby.length+' alerts'));
+    }
   }
   const mapCheck = ctipEl('p',{class:'ctip-muted',role:'status','data-map-check':true},ctipMapCheck());
   body.append(ctipEl('p',{class:'ctip-muted'},'If a circle remains on the larger map, turn on Extra mask removal. Leave Mask the expanded map edges off for a clear view.'),mapCheck,
@@ -2006,20 +2265,20 @@ function ctipExport() {
   const url = URL.createObjectURL(blob);
   const link = ctipEl('a',{href:url,download:'Christmas_Town_Helper_Backup.json'});document.body.append(link);link.click();link.remove();setTimeout(() => URL.revokeObjectURL(url),30000);
 }
-async function ctipEnableAudio() {
+async function ctipEnableAudio(playTest=true) {
   try {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!AudioContext) return false;
     if (!ctipState.audio || ctipState.audio.state === 'closed') ctipState.audio = new AudioContext();
     await ctipState.audio.resume();ctipState.audioReady = ctipState.audio.state === 'running';
-    if (ctipState.audioReady) ctipBeep();return ctipState.audioReady;
+    if (playTest && ctipState.audioReady) ctipBeep();return ctipState.audioReady;
   } catch (_) {ctipState.audioReady = false;return false;}
 }
-function ctipBeep() {
+function ctipBeep(frequency=880) {
   if (!ctipActive() || !ctipState.audioReady || ctipState.audio?.state !== 'running') return;
   try {
     const context = ctipState.audio,oscillator = context.createOscillator(),gain = context.createGain(),t = context.currentTime;
-    oscillator.type = 'sine';oscillator.frequency.setValueAtTime(880,t);gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(.06,t+.012);gain.gain.exponentialRampToValueAtTime(.001,t+.13);
+    oscillator.type = 'sine';oscillator.frequency.setValueAtTime(frequency,t);gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(.06,t+.012);gain.gain.exponentialRampToValueAtTime(.001,t+.13);
     oscillator.connect(gain);gain.connect(context.destination);oscillator.start(t);oscillator.stop(t+.15);oscillator.onended = () => {oscillator.disconnect();gain.disconnect();};
   } catch (_) {}
 }
@@ -2251,6 +2510,7 @@ function ctipOnData(event) {
   if (action === 'move' || action === 'initMap') {
     if (seq < ctipState.mapSeq) return;ctipState.mapSeq = seq;
     if (action==='initMap') ctipAwardsArmed = false;
+    ctipNpcMap(data.mapData,action==='initMap');
     if (seq >= ctipState.gameSeq) {ctipState.gameSeq = seq;ctipState.chestReport = null;ctipStopGame(true);}
     const map = data.mapData;
     if (map && typeof map === 'object') {
@@ -2621,9 +2881,10 @@ function ctipGarlandClick(event) {
 function ctipGarlandTransition(event) {
   if (ctipState.prefs.garland && event.target?.closest?.('[class*="tileRow"]')) ctipScheduleRefresh();
 }
-function ctipIsMiniGame() {
+function ctipIsMiniGame() { return ctipGameActive(true); }
+function ctipGameActive(includeStatusArea) {
   const title = document.querySelector('.status-title')?.textContent?.toLowerCase() || '';
-  return Boolean(ctipState.game || ctipState.boardClue) || ['christmas wreath','gingerbread men','hangman','present pick','santa claws','santa clawz','snowball shooter','word fixer','garland assemble','garland assembly','spin the wheel','typocalypse','coupon exchange','gift shop','status area','pick your present'].some(name => title.includes(name));
+  return Boolean(ctipState.game || ctipState.boardClue) || ['christmas wreath','gingerbread men','hangman','present pick','santa claws','santa clawz','snowball shooter','word fixer','garland assemble','garland assembly','spin the wheel','typocalypse','coupon exchange','gift shop','status area','pick your present'].some(name => (includeStatusArea || name!=='status area') && title.includes(name));
 }
 const CT_OVERVIEW = '#ct-wrap .map-overview, .ct-wrap .map-overview';
 const CT_MAP_FACES = [
@@ -2750,16 +3011,17 @@ function ctipMutations(records) {
   if (ctipState.started && !ctipState.stopped && ctipState.root && !ctipState.root.isConnected) {ctipScheduleRefresh();return;}
   for (const record of records) {
     const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-    if (record.attributeName === 'style' && !node?.matches('.items-layer .ct-item') &&
+    if (record.attributeName === 'style' && !node?.matches('.items-layer .ct-item') && !node?.closest('.npc') &&
         !(ctipState.prefs.garland && node?.closest('[class*="tileRow"],[class*="fixedSizeBoard"]'))) continue;
-    if (node?.closest('#ctip-root, #ctip-panel, .ctip-garland-badge, #ctip-style, #ctip-map-style')) continue;
+    if (node?.closest('#ctip-root, #ctip-panel, #ctip-npc-toast, .ctip-garland-badge, #ctip-style, #ctip-map-style')) continue;
     const nodes = [...record.addedNodes,...record.removedNodes];
-    if (nodes.length && nodes.every(n => n.nodeType === 1 && (n.matches?.('#ctip-root,#ctip-panel,.ctip-garland-badge,.ctip-map-frame,#ctip-map-style') || n.closest?.('#ctip-root,#ctip-panel')))) continue;
+    if (nodes.length && nodes.every(n => n.nodeType === 1 && (n.matches?.('#ctip-root,#ctip-panel,#ctip-npc-toast,.ctip-garland-badge,.ctip-map-frame,#ctip-map-style') || n.closest?.('#ctip-root,#ctip-panel')))) continue;
     ctipScheduleRefresh();break;
   }
 }
 function ctipVisibility() {
   if (!ctipActive()) {
+    ctipNpcDismiss();ctipNpcs.player = null;ctipNpcs.details = [];
     ctipAwardsArmed = false;
     clearTimeout(ctipState.refreshTimer);ctipState.refreshTimer = null;
     if (ctipState.garlandController) {
@@ -2774,13 +3036,14 @@ function ctipVisibility() {
   ctipUpdateStatus();
 }
 function ctipResize() {
-  clearTimeout(ctipState.resizeTimer);ctipState.resizeTimer = setTimeout(() => {ctipClampPanel();if (ctipActive()) {ctipResizeMap();ctipUpdateStatus();}},160);
+  clearTimeout(ctipState.resizeTimer);ctipState.resizeTimer = setTimeout(() => {ctipClampPanel();if (ctipActive()) {ctipResizeMap();ctipScanNpcs();ctipUpdateStatus();}},160);
 }
 function ctipStartDOM() {
   if (ctipState.stopped || ctipState.started || !document.body) return;ctipState.started = true;
   ctipAddStyles();ctipRoot();ctipApplyPrefs();
   ctipState.observer = new MutationObserver(ctipMutations);
-  ctipState.observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','fill','class','style','hidden','data-x','data-y','data-grid-x','data-grid-y','data-item-id','data-item-name','data-quantity','disabled','aria-disabled','aria-pressed']});
+  ctipState.observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','fill','class','style','hidden','alt','title','role','href','xlink:href','aria-label','aria-hidden','data-name','data-id','data-npc-id','data-npc-name','data-npc-type','data-interactive','data-can-interact','data-interactable','data-x','data-y','data-grid-x','data-grid-y','data-item-id','data-item-name','data-quantity','disabled','aria-disabled','aria-pressed']});
+  document.addEventListener('click',ctipNpcEnableOnTap,true);
   document.addEventListener('pointerdown',ctipArmAwards,true);document.addEventListener('keydown',ctipArmAwards,true);
   window.addEventListener('storage',ctipFindsStorage);window.addEventListener('pagehide',ctipLeaveFinds);
   document.addEventListener('click',ctipGarlandClick,true);
@@ -2794,12 +3057,14 @@ function ctipStartDOM() {
 }
 function ctipKeydown(event) {if (event.key === 'Escape' && ctipState.panel) ctipClosePanel();}
 function ctipStop() {
+  ctipNpcDismiss();
   ctipState.stopped = true;ctipState.network?.restore();ctipState.observer?.disconnect();
   clearTimeout(ctipState.refreshTimer);clearTimeout(ctipState.resizeTimer);ctipStopGame();ctipClosePanel();ctipState.root?.remove();
   ctipClearMap('');
   for (const id of ['ctip-style','ctip-map-style']) document.getElementById(id)?.remove();
   document.querySelectorAll('[data-ctip-highlight]').forEach(node => {node.removeAttribute('data-ctip-highlight');node.style.removeProperty('--ctip-highlight');});
   for (const cls of ['ctip-pulse','ctip-wreath','ctip-snowball','ctip-claws']) document.documentElement.classList.remove(cls);
+  document.removeEventListener('click',ctipNpcEnableOnTap,true);
   document.removeEventListener('pointerdown',ctipArmAwards,true);document.removeEventListener('keydown',ctipArmAwards,true);
   window.removeEventListener('storage',ctipFindsStorage);window.removeEventListener('pagehide',ctipLeaveFinds);
   ctipLeaveFinds();ctipLedger.db?.close();

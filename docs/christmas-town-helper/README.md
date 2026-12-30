@@ -17,6 +17,7 @@ A player-run helper for [Torn Christmas Town](https://www.torn.com/christmas_tow
 | Tool | How to use it |
 | --- | --- |
 | Nearby lists | Gifts and keys appear beside a separate chest list. The helper can read the map icons when replies are missing. The ≈ symbol marks a position inferred from a classic 30-pixel grid. A name alone means the position is unavailable. |
+| Nearby NPC alerts | Read the brief alert and the current list below the toolbar. Red warnings come first. Change the distance or turn on NPC sounds in Settings. |
 | Chest | Enter the digits in Torn. Check the helper’s recorded colours afterwards. If a result is missing, fill it in and tap **Check result**. **Undo** lets you correct a row. **New chest** clears the chest history. |
 | Garland Assembly | Tap the yellow squares on Torn’s own board. The number shows how many clockwise taps remain. |
 | Hangman | Enter a length, a phrase such as `4 3`, or a pattern such as `-ELL-` plus any missed letters. The suggestions use the local dictionary. |
@@ -27,6 +28,24 @@ A player-run helper for [Torn Christmas Town](https://www.torn.com/christmas_tow
 | Larger map | Experimental. If shading overlaps the map try Extra mask removal. Turn off Larger map if the controls move out of alignment. |
 
 The script also offers a Typocalypse word list and optional visual adjustments for Wreath, Snowball Shooter and Santa Claws. Some helpers need a recognised game reply. Game layouts can change.
+
+## Nearby NPC alerts
+
+An alert appears for about five seconds when a supported character comes into range. It lets taps pass through to the game. The toolbar keeps the current list as you move. The helper never moves your character or starts a conversation.
+
+| Signal | Advice |
+| --- | --- |
+| **Avoid** in red | Keep clear of the roaming Grinch and recognised police officers. |
+| **Approach** in green | Visit Santa for a daily present if available. Speak to Twinkle Toes for the quest when the helper can identify Police Navidad. |
+| **Check** in amber | Inspect the game prompt for an unfamiliar interactive NPC. An orange marker alone can suggest a possible Santa. |
+
+Open **Settings → NPC alert range** to choose 3, 5 or 7 squares in each direction, or all visible NPCs. The default is 5. A character 2 squares east and 1 north appears as **2 east, 1 north**. These are relative offsets. Walls and other obstacles may block a direct path. An ≈ marks a position inferred from a classic 30-pixel map. If either position is unavailable, the helper uses visible markers and says **In view**.
+
+**Nearby NPC alerts** starts on. **NPC alert sound** starts off and is separate from the item sound. When enabled, a lower tone indicates danger. If there is no sound on iPad, tap **Test / enable sound**. Movement within range updates the list without repeatedly sounding. A short cooldown limits repeated alerts when a marker disappears and returns.
+
+The helper reads the visible map, including character names, artwork labels and interaction controls, and can use matching details from map replies. It skips explicitly disabled markers. Some maps do not identify the character or say whether a conversation is possible. Names and artwork can be reused on custom maps. Confirm the character and interaction in Torn, particularly before stepping near an unfamiliar NPC. If an NPC is missed, Settings shows how many NPC markers and alerts the helper saw at the last check.
+
+The [Torn Christmas Town wiki](https://wiki.torn.com/wiki/Christmas_Town) describes Santa and the roaming Grinch. The [Police Navidad quick guide](https://www.torn.com/forums.php?a=0&b=0&f=61&p=threads&t=16311819) and [Twinkle walkthrough](https://www.torn.com/forums.php?a=0&b=0&f=61&p=threads&t=16526651) cover the officers and the quest character.
 
 ## Garland Assembly
 
@@ -66,6 +85,8 @@ The script runs only on the www.torn.com Christmas Town page. It uses `unsafeWin
 If automatic hints fail, open Settings and check the map and game reply counts. Try entering the letters in the toolbar. Include the version, device and browser in a report and redact personal information. Never attach a storage export to a public issue.
 
 ## Release history
+
+**4.0.9** adds NPC alerts, relative directions and a separate optional sound. The helper prioritises hazards and checks for inactive markers. Tests used simulated maps and game replies. Live Teak and Edge sessions remain unverified.
 
 **4.0.8** also reads supported text-only item confirmations in the game status area. The simulated tests check the table immediately after a pickup with no game reply or image, reload it, and check for duplicates when a reply arrives. Ambiguous messages may still need **Add missed find**.
 
