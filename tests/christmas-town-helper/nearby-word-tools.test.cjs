@@ -194,3 +194,51 @@ test('Word Fixer skips ambiguous boards or an alphabet and accepts an explicit w
   other.hidden=true;root.add(make('alphabet___keyboard'));
   assert.equal(reader('ctipReadWordBoard',doc),null);
 });
+
+test('Ten visible boxes with A in positions 2 and 8 allow a phrase with a hidden space',()=>{
+  const {doc,root,make}=makeBoard('Hangman');
+  const cells=['','A','','','','','','A','',''].map(c=>make('letter___a',c));
+  root.add(make('word___a').add(...cells),make('alphabet___a').add(make('correct-letter___a','A')));
+  const board=reader('ctipReadHangmanBoard',doc);
+  assert.deepEqual(board,{pattern:'_A_____A__',misses:''});
+  const {api,game,body}=setup();
+  api.fakeBoards(board,null);api.scan();api.render();api.hang(body);
+  for (const rendered of [game,body]) {
+    assert.match(rendered.textContent,/Possible phrase · CANDY CANE \(space in box 6\)/);
+    assert.match(rendered.textContent,/Suggested letters/);
+    assert.doesNotMatch(rendered.textContent,/No saved word|A \(/);
+  }
+  assert.equal(api.state.network.stats.observed,0);
+});
+test('Single-row manual patterns use exact repeats, misses and the visible position of a space',()=>{
+  const {api,body}=setup();api.hang(body);
+  const [mask,misses]=body.fields();
+  mask.input('-A----A--');
+  assert.match(body.textContent,/CANDY CANE \(letters only\)/);
+  misses.input('C');assert.doesNotMatch(body.textContent,/CANDY CANE/);
+  misses.input('');mask.input('-A--------');assert.doesNotMatch(body.textContent,/CANDY CANE/);
+  mask.input('-A---C-A--');assert.doesNotMatch(body.textContent,/CANDY CANE/);
+  mask.input('CA----CA--');assert.match(body.textContent,/CANDY CANE/);
+  assert.doesNotMatch(body.textContent,/A \(|C \(/);
+  mask.input('10');
+  assert.match(body.textContent,/DECORATION/);
+  assert.match(body.textContent,/CANDY CANE/);
+});
+test('Known word breaks remain exact and all words of a custom phrase must fit',()=>{
+  const {api,body}=setup();api.state.prefs.customWords=['joy to all'];api.hang(body);
+  const [mask]=body.fields();
+  mask.input('5 4');assert.match(body.textContent,/CANDY CANE/);
+  mask.input('4 5');assert.doesNotMatch(body.textContent,/CANDY CANE/);
+  mask.input('-A--- -A--');assert.match(body.textContent,/CANDY CANE/);
+  mask.input('JO---O--LL');assert.match(body.textContent,/JOY TO ALL/);
+  mask.input('JO--O-LL');assert.match(body.textContent,/JOY TO ALL/);
+  mask.input('2 3 3');assert.doesNotMatch(body.textContent,/JOY TO ALL/);
+});
+test('Single-length game replies retain repeated positions and remove guessed letters from hints',()=>{
+  const {api,game}=setup();
+  api.reply({seq:1,action:'miniGameAction',data:{progress:{words:[10]}}});
+  api.reply({seq:2,action:'miniGameAction',request:{character:'a'},data:{positions:[1,7]}});
+  assert.match(game.textContent,/CANDY CANE/);assert.doesNotMatch(game.textContent,/A \(/);
+  api.reply({seq:3,action:'miniGameAction',request:{character:'d'},data:{positions:[]}});
+  assert.doesNotMatch(game.textContent,/CANDY CANE/);
+});

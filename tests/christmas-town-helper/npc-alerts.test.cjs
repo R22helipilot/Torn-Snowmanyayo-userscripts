@@ -42,6 +42,7 @@ class El {
     return false;
   }
   querySelector(q){
+    if(q==='img,svg')return this.children.find(e=>e.tagName==='img'||e.tagName==='svg');
     if(q.includes('svg[fill]'))return this.children.find(e=>e.tagName==='svg');
     if(q.includes('npcName'))return this.children.find(e=>e.attrs.class==='npcName');
     return null;
@@ -226,4 +227,56 @@ test('An unlabelled span can identify the Grinch while the ordinary status area 
   h.title.textContent='Status Area';h.markers.push(npc);h.scan();
   assert.deepEqual(h.labels(),[['avoid','Grinch','In view']]);
   h.title.textContent='Gingerbread Men';h.scan();assert.equal(h.toast(),'');
+});
+test('The same red, green and amber roles appear on the map, status and alerts',()=>{
+  for(const [name,role,colour,caption] of [
+    ['Police','avoid','#ff4055','Avoid'],['Grinch','avoid','#ff4055','Avoid'],
+    ['Santa','approach','#25e687','Approach'],['Unknown visitor','check','#ffb52e','Caution']]){
+    const h=fixture(),node=marker(name,2,4,{'data-interactive':'true'});
+    h.api.state.prefs.colours.highlight_santa='#000000';
+    h.api.state.prefs.colours.highlight_npc='#000000';
+    h.markers.push(node);h.scan();
+    assert.equal(node.getAttribute('data-ctip-npc'),role);
+    assert.equal(node.style.getPropertyValue('--ctip-highlight'),colour);
+    assert.ok(h.toast().startsWith(caption));assert.ok(h.area.textContent.startsWith(caption));
+    assert.ok(source.includes('--ring:'+colour));
+  }
+});
+test('An uncertain Santa stays amber and a recycled marker immediately changes colour',()=>{
+  const h=fixture(),node=marker();node.append(new El('svg',{fill:'#FA5B27'}));
+  h.markers.push(node);h.scan();
+  assert.match(h.toast(),/^CautionPossible Santa/);assert.equal(node.style.getPropertyValue('--ctip-highlight'),'#ffb52e');
+  node.setAttribute('aria-label','Santa');h.scan();assert.equal(node.style.getPropertyValue('--ctip-highlight'),'#25e687');
+  node.setAttribute('aria-label','Grinch');h.scan();assert.equal(node.style.getPropertyValue('--ctip-highlight'),'#ff4055');
+});
+test('Disabling map rings leaves alerts active and vice versa, even outside notification range',()=>{
+  const h=fixture(),santa=marker('Santa',0,1),police=marker('Police',0,7);
+  h.player(0,0);h.markers.push(santa,police);h.scan();
+  assert.equal(police.style.getPropertyValue('--ctip-highlight'),'#ff4055');
+  h.api.state.prefs.highlight_santa=false;h.scan();assert.match(h.toast(),/^ApproachSanta/);
+  assert.equal(santa.getAttribute('data-ctip-npc'),null);
+  for (const property of ['--ctip-highlight','--ctip-npc-x','--ctip-npc-y'])assert.equal(santa.style.getPropertyValue(property),'');
+  Object.assign(h.api.state.prefs,{npcAlerts:false,highlight_santa:true,highlight_npc:false});h.scan();
+  assert.equal(h.toast(),'');assert.equal(police.getAttribute('data-ctip-npc'),null);
+  assert.equal(santa.style.getPropertyValue('--ctip-highlight'),'#25e687');
+});
+test('A zero-size anchor follows the artwork centre in map pixels, even under zoom',()=>{
+  const h=fixture(),node=marker('Grinch'),img=new El('img');
+  node.box={left:30,top:42,width:0,height:0};
+  node.offsetParent={offsetWidth:400,offsetHeight:400,getBoundingClientRect:()=>({width:200,height:200})};
+  img.box={left:32,top:45,width:8,height:10};node.append(img);
+  h.markers.push(node);h.scan();
+  assert.equal(node.style.getPropertyValue('--ctip-npc-x'),'12px');
+  assert.equal(node.style.getPropertyValue('--ctip-npc-y'),'16px');
+  let writes=0;node.style.setProperty=()=>{writes++;};h.scan();assert.equal(writes,0);
+  node.viewport={getBoundingClientRect:()=>({top:0,left:0,right:31,bottom:100,width:31,height:100})};
+  h.scan();assert.equal(h.toast(),'');
+});
+test('Markers without a measurable sprite use the centre of their own box or a 30px tile',()=>{
+  const h=fixture(),node=marker('Grinch');h.markers.push(node);h.scan();
+  assert.equal(node.style.getPropertyValue('--ctip-npc-x'),'15px');
+  assert.equal(node.style.getPropertyValue('--ctip-npc-y'),'15px');
+  node.clientWidth=34;node.clientHeight=40;h.scan();
+  assert.equal(node.style.getPropertyValue('--ctip-npc-x'),'17px');
+  assert.equal(node.style.getPropertyValue('--ctip-npc-y'),'20px');
 });

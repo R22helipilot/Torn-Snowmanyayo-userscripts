@@ -10,34 +10,50 @@ A player-run helper for [Torn Christmas Town](https://www.torn.com/christmas_tow
 2. If you see finds in an existing tab, use **Finds → Export backup** before closing or reloading it. Keep the backup private. Close extra Christmas Town tabs after backing up.
 3. Open the install link above. If Tampermonkey shows the JavaScript as text, use its **Utilities → Install from URL** option where available. Enter the raw address from the update guide.
 4. Accept an update to the existing **Christmas Town Helper — iPad & PC** entry. Keep only one copy enabled. The original **Christmas Town Helper +** is a separate entry. Disable it if you use this adaptation.
-5. Reload Christmas Town. The toolbar shows the version. Check that automatic updates are enabled in your manager. Do this once in each browser where you use the script.
+5. Reload Christmas Town. Look for the version on the toolbar or in **Settings → Status**. Check that automatic updates are enabled in your manager. Do this once in each browser where you use the script.
 
 ## Controls
+
+The toolbar keeps the controls on one row. On a very narrow screen, swipe across the icons to reach the last one. The arrow hides or shows the two nearby lists. Urgent notices and game hints remain visible.
 
 | Tool | How to use it |
 | --- | --- |
 | Nearby lists | Gifts and keys appear beside a separate chest list. The helper can read the map icons when replies are missing. The ≈ symbol marks a position inferred from a classic 30-pixel grid. A name alone means the position is unavailable. |
 | Nearby NPC alerts | Read the brief alert and the current list below the toolbar. Red warnings come first. Change the distance or turn on NPC sounds in Settings. |
-| Chest | Enter the digits in Torn. Check the helper’s recorded colours afterwards. If a result is missing, fill it in and tap **Check result**. **Undo** lets you correct a row. **New chest** clears the chest history. |
+| 🗃️ Chest | Enter the digits in Torn. Check the helper’s recorded colours afterwards. If a result is missing, fill it in and tap **Check result**. **Undo** lets you correct a row. **New chest** clears the chest history. |
 | Garland Assembly | Tap the yellow squares on Torn’s own board. The number shows how many clockwise taps remain. |
-| Hangman | Enter a length, a phrase such as `4 3`, or a pattern such as `-ELL-` plus any missed letters. The suggestions use the local dictionary. |
-| Word Fixer | Type scrambled letters. For example, `FLE` matches `ELF`. Both word panels have a Read game button which clears your manual input. |
-| Guides | Open a snow globe walkthrough or follow a map link. Guide destinations can change. |
-| Finds | Check the item count, save status and latest pickup. Use **Add missed find** to enter an unrecorded item. |
-| Settings | Change colours, enable the optional item alert, edit the dictionary, export a backup or see local diagnostics. Test sound first on iPad. |
-| Larger map | Experimental. If shading overlaps the map try Extra mask removal. Turn off Larger map if the controls move out of alignment. |
+| 🪢 Hangman | Enter a length, a phrase such as `4 3`, or a pattern such as `-ELL-` plus any missed letters. The suggestions use the local dictionary. A single row checks phrases with or without a box for the space. For example, `-A-----A--` can be **CANDY CANE** with the space in box 6. Enter `5 4` to require those two word lengths. |
+| 🔤 Word Fixer | Type scrambled letters. For example, `FLE` matches `ELF`. Both word panels have a Read game button which clears your manual input. |
+| 📖 Guides | Open a snow globe walkthrough or follow a map link. Guide destinations can change. |
+| 📦 Finds | The badge counts items. Open the table for the exact count, save status and latest pickup. Expand **Pickup details** for reply counts. Use **Add missed find** to enter an unrecorded item. |
+| ⚙️ Settings | Change colours, enable the optional item alert, edit the dictionary, export a backup or see local diagnostics. Test sound first on iPad. |
+| 🏞️ Larger map | Experimental. If shading overlaps the map try Extra mask removal. Turn off Larger map if the controls move out of alignment. |
 
 The script also offers a Typocalypse word list and optional visual adjustments for Wreath, Snowball Shooter and Santa Claws. Some helpers need a recognised game reply. Game layouts can change.
 
+## Chest highlights
+
+A pulsing turquoise ring marks all recognised **combination chests** and **gold, silver or bronze chests** for which a matching key is detected. The list shows **Code** or **Key held** respectively. Other chests keep their normal ring. See [the key and chest guide](https://wiki.torn.com/wiki/Christmas_Town#Chests).
+
+Open **Settings** and look for **Keys detected** to check what the helper can see. The helper uses game inventory replies or the on-screen inventory strip. Seeing a key on the map or in saved Finds never counts as holding it. If the game gives no usable inventory, the helper waits for confirmation. After using a key, a fresh inventory may be needed to confirm what remains. One key can mark several chests of its type.
+
+The pulse starts on and respects the individual chest highlight switches. Disable **Pulse combination chests and chests with a matching key** to keep the usual rings. With Reduce Motion, eligible chests have a steady double ring. The helper never opens a chest for you.
+
+## Gingerbread Men on iPad
+
+Start a one-finger drag inside the game board and slide left or right. To scroll the page, start outside the game. **Keep Gingerbread drags on the board** is on by default. It stops the page taking over a drag on recognised layouts and lets the game handle the movement.
+
+If the page stays still but a desktop layout ignores the drag, turn on **Settings → Mirror finger movement to desktop basket controls**. This optional switch starts off. It passes each real one-finger movement inside Gingerbread to the desktop mouse control at the same position. You steer the basket yourself. The helper never aims at the falling pieces, clicks or submits a score.
+
 ## Nearby NPC alerts
 
-An alert appears for about five seconds when a supported character comes into range. It lets taps pass through to the game. The toolbar keeps the current list as you move. The helper never moves your character or starts a conversation.
+An alert appears for about five seconds when a supported character comes into range. It lets taps pass through to the game. The toolbar keeps the current list as you move. The map rings match the alert colours. An unidentified marker stays amber. A ring alone does not establish that you can interact. The helper never moves your character or starts a conversation.
 
 | Signal | Advice |
 | --- | --- |
 | **Avoid** in red | Keep clear of the roaming Grinch and recognised police officers. |
 | **Approach** in green | Visit Santa for a daily present if available. Speak to Twinkle Toes for the quest when the helper can identify Police Navidad. |
-| **Check** in amber | Inspect the game prompt for an unfamiliar interactive NPC. An orange marker alone can suggest a possible Santa. |
+| **Caution** in amber | Inspect the game prompt for an unfamiliar interactive NPC. An orange marker alone can suggest a possible Santa. |
 
 Open **Settings → NPC alert range** to choose 3, 5 or 7 squares in each direction, or all visible NPCs. The default is 5. A character 2 squares east and 1 north appears as **2 east, 1 north**. These are relative offsets. Walls and other obstacles may block a direct path. An ≈ marks a position inferred from a classic 30-pixel map. If either position is unavailable, the helper uses visible markers and says **In view**.
 
@@ -85,6 +101,8 @@ The script runs only on the www.torn.com Christmas Town page. It uses `unsafeWin
 If automatic hints fail, open Settings and check the map and game reply counts. Try entering the letters in the toolbar. Include the version, device and browser in a report and redact personal information. Never attach a storage export to a public issue.
 
 ## Release history
+
+**4.0.10** adds an icon toolbar, brighter Finds rows, matching NPC ring colours, chest pulses and a Gingerbread drag setting. Hangman checks possible hidden spaces in single rows. The storage keys and update addresses are unchanged.
 
 **4.0.9** adds NPC alerts, relative directions and a separate optional sound. The helper prioritises hazards and checks for inactive markers. Tests used simulated maps and game replies. Live Teak and Edge sessions remain unverified.
 

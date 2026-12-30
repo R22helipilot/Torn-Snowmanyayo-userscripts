@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Christmas Town Helper — iPad & PC
 // @namespace    steve.ct.helper.ipad
-// @version      4.0.9
-// @description  Torn Christmas Town map highlights, nearby items, NPC alerts, Garland highlights, chest and word hints, snow globe guides and local finds. Manual play, no API key.
+// @version      4.0.10
+// @description  Torn Christmas Town key and chest highlights, colour-coded NPC alerts, Garland and word hints, snow globe guides and local finds. Manual play, no API key.
 // @author       Snowmanyayo [4465060] (adaptation), Hardy [2131687], zstorm [2268511], St_Evil [295065] (original)
 // @license      MIT
 // @match        https://www.torn.com/christmas_town.php*
@@ -233,7 +233,7 @@ const CTPuzzles = (() => {
         return wordsFrom(wordList).filter(word => signature(word) === target);
     }
 
-    function hangmanCandidates(wordList, lengths, history = []) {
+    function hangmanCandidates(wordList, lengths, history = [], options = {}) {
         if (!Array.isArray(lengths) || lengths.length === 0 ||
             lengths.some(length => !Number.isInteger(length) || length < 1 || length > 100)) {
             throw new Error('Hangman word lengths must be positive whole numbers.');
@@ -251,11 +251,20 @@ const CTPuzzles = (() => {
             return { letter: entry.letter.toUpperCase(), positions: new Set(positions) };
         });
         return wordsFrom(wordList).filter(word => {
-            const parts = word.split(' ');
-            if (parts.length !== lengths.length || parts.some((part, index) => part.length !== lengths[index])) return false;
+            // One row can include a blank cell for a space, or omit the
+            // space entirely. Match positions in that row but keep the
+            // original phrase for display. Explicit word groups are exact.
+            let cells = word;
+            if (options.singleRow && lengths.length === 1) {
+                if (cells.length !== totalLength) cells = word.replace(/ /g, '');
+                if (cells.length !== totalLength) return false;
+            } else {
+                const parts = word.split(' ');
+                if (parts.length !== lengths.length || parts.some((part, index) => part.length !== lengths[index])) return false;
+            }
             return checkedHistory.every(({ letter, positions }) => {
-                for (let index = 0; index < word.length; index += 1) {
-                    if ((word[index] === letter) !== positions.has(index)) return false;
+                for (let index = 0; index < cells.length; index += 1) {
+                    if ((cells[index] === letter) !== positions.has(index)) return false;
                 }
                 return true;
             });
@@ -831,10 +840,20 @@ const CT_CLAW_PREFIXES = ['AAADAFBMVEUAAADuy','AAADAFBMVEUAAADu4','AAADAFBMVEUAA
 const CT_CSS = `#ctip-root, #ctip-panel { --ctip-bg:#172431;--ctip-card:#213342;--ctip-text:#f2f6fa;--ctip-muted:#b7c9d8;--ctip-line:#476070;--ctip-accent:#78d4ec; color:var(--ctip-text);background:var(--ctip-bg);font:14px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;box-sizing:border-box;isolation:isolate;color-scheme:dark;text-align:left; }
 #ctip-root *, #ctip-panel * { box-sizing:border-box; }
 #ctip-root [hidden], #ctip-panel [hidden] { display:none !important; }
-#ctip-root { border:1px solid var(--ctip-line);border-radius:12px;margin:10px 0;max-width:100%;padding:10px; }
-#ctip-root.ctip-fallback { position:relative;margin:10px;z-index:9999; }
-#ctip-root .ctip-toolbar { display:flex;align-items:center;gap:6px;flex-wrap:wrap; }
-#ctip-root strong { color:var(--ctip-accent);margin-right:auto; }
+#ctip-root { border:1px solid var(--ctip-line);border-radius:12px;margin:6px 0;max-width:100%;padding:0; }
+#ctip-root.ctip-fallback { position:relative;margin:6px 10px;z-index:9999; }
+#ctip-root .ctip-toolbar { display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:1px 4px 1px 12px;background:linear-gradient(#4e565c,#243b49);border-radius:11px 11px 0 0; }
+#ctip-root .ctip-toolbar strong { color:#f6fbff;-webkit-text-fill-color:currentColor;text-shadow:0 1px 2px #0009;font-weight:600;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;margin-right:auto; }
+#ctip-root .ctip-toolbar small { color:#d0dee8;font-weight:400;font-size:12px; }
+#ctip-root .ctip-tools { display:flex;flex:0 1 auto;min-width:0;align-items:center;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin; }
+#ctip-root .ctip-tools button { display:inline-flex;position:relative;align-items:center;justify-content:center;flex:0 0 44px;width:44px;height:44px;min-height:44px;padding:0;border:0;background:transparent;color:#f4fbff;-webkit-text-fill-color:currentColor;font:22px/1 'Apple Color Emoji','Segoe UI Emoji',sans-serif;white-space:nowrap; }
+#ctip-root .ctip-tools button:focus-visible { outline-offset:-3px; }
+#ctip-root .ctip-tools button:active,#ctip-root .ctip-tools button[aria-pressed=true],#ctip-root .ctip-tools button[aria-expanded=true][aria-haspopup=dialog] { background:#0e3040;box-shadow:inset 0 -3px #82e1ff; }
+#ctip-root .ctip-tools [data-action=details] span { display:block;width:11px;height:11px;border-top:2px solid currentColor;border-left:2px solid currentColor;transform:translateY(3px) rotate(45deg); }
+#ctip-root .ctip-tools [data-action=details][aria-expanded=false] span { transform:translateY(-3px) rotate(225deg); }
+#ctip-root [data-find-count] { position:absolute;right:0;top:1px;background:#bdf4db;color:#0d3026;-webkit-text-fill-color:currentColor;box-shadow:0 0 0 1px #172431;border-radius:9px;min-width:17px;padding:0 3px;text-align:center;font:700 11px/17px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
+@media (max-width:580px) { #ctip-root .ctip-toolbar small { display:none; } }
+@media (max-width:470px) { #ctip-root .ctip-toolbar strong { display:none; } #ctip-root .ctip-toolbar { padding:1px 3px; } #ctip-root .ctip-tools { margin:auto; } }
 #ctip-root button, #ctip-panel button, #ctip-panel .ctip-link { appearance:none;-webkit-appearance:none;min-height:44px;min-width:44px;border:1px solid var(--ctip-line);border-radius:8px;background:var(--ctip-card);color:var(--ctip-text);font:inherit;padding:9px 12px;cursor:pointer;touch-action:manipulation;margin:0;box-shadow:none;text-shadow:none; }
 #ctip-root button[aria-pressed=true], #ctip-panel .ctip-primary { background:#14566b;border-color:#78d4ec; }
 #ctip-root button:focus-visible, #ctip-panel :focus-visible { outline:3px solid #ffd566;outline-offset:2px; }
@@ -874,32 +893,64 @@ const CT_CSS = `#ctip-root, #ctip-panel { --ctip-bg:#172431;--ctip-card:#213342;
 #ctip-panel .ctip-history { max-height:200px;overflow:auto;padding-left:24px; }
 #ctip-panel .ctip-history li { padding:5px 0; }
 #ctip-panel .ctip-chip { display:inline-block;min-width:30px;text-align:center;padding:5px 7px;border-radius:5px;margin-right:4px; }
-#ctip-root .ctip-npcs { margin-top:6px;max-height:106px;overflow:auto;color:var(--ctip-muted);font-size:13px; }
+.npc[data-ctip-highlight][data-ctip-npc]::after { content:'';position:absolute;left:var(--ctip-npc-x,15px);top:var(--ctip-npc-y,15px);width:30px;height:30px;box-sizing:border-box;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid var(--ctip-highlight);outline:1px solid #102332;box-shadow:0 0 6px var(--ctip-highlight);pointer-events:none;z-index:15; }
+.ctip-pulse .npc[data-ctip-npc]::after { animation:ctip-ring 2s ease-in-out infinite; }
+#ctip-root .ctip-npcs {max-height:106px;overflow:auto;color:var(--ctip-muted);font-size:13px; }
 #ctip-npc-toast { pointer-events:none !important;position:fixed;z-index:2147482999;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(480px,calc(100vw - 28px));display:grid;gap:4px;box-sizing:border-box;font:15px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;box-shadow:0 4px 18px #0006;border-radius:10px; }
 #ctip-npc-toast * { pointer-events:none !important;box-sizing:border-box; }
-#ctip-root .ctip-npc-line,#ctip-npc-toast .ctip-npc-line { --signal:#ffda7d;display:flex;gap:4px 9px;align-items:center;flex-wrap:wrap;padding:7px 10px;background:#2e2a20;color:#fff;border-left:4px solid var(--signal);border-radius:8px;text-shadow:none;overflow-wrap:anywhere; }
+#ctip-root .ctip-npc-line,#ctip-npc-toast .ctip-npc-line { --signal:#ffd26a;--ring:#ffb52e;display:flex;gap:4px 9px;align-items:center;flex-wrap:wrap;padding:7px 10px;background:#2e2a20;color:#fff;border-left:4px solid var(--ring);border-radius:8px;text-shadow:none;overflow-wrap:anywhere; }
 #ctip-root .ctip-npc-line + .ctip-npc-line { margin-top:4px; }
-#ctip-root [data-advice="approach"],#ctip-npc-toast [data-advice="approach"] { --signal:#86f0b0;background:#12382d; }
-#ctip-root [data-advice="avoid"],#ctip-npc-toast [data-advice="avoid"] { --signal:#ffabb0;background:#4b1d29; }
-#ctip-root .ctip-npc-line b,#ctip-npc-toast .ctip-npc-line b { color:var(--signal);text-transform:uppercase;letter-spacing:.04em;font-weight:750; }
+#ctip-root [data-advice="approach"],#ctip-npc-toast [data-advice="approach"] { --signal:#86f0b0;--ring:#25e687;background:#12382d; }
+#ctip-root [data-advice="avoid"],#ctip-npc-toast [data-advice="avoid"] { --signal:#ffabb0;--ring:#ff4055;background:#4b1d29; }
+#ctip-root .ctip-npc-line *,#ctip-npc-toast .ctip-npc-line * { -webkit-text-fill-color:currentColor !important; }
+#ctip-root .ctip-npc-line span,#ctip-npc-toast .ctip-npc-line span { color:#fff !important; }
+#ctip-root .ctip-npc-line b,#ctip-npc-toast .ctip-npc-line b { color:var(--signal) !important;text-transform:uppercase;letter-spacing:.04em;font-weight:750; }
 #ctip-root .ctip-npc-line small,#ctip-npc-toast .ctip-npc-line small { color:#e1e7ed;font-size:12px; }
 #ctip-npc-toast .ctip-npc-line span { font-weight:600; }
-#ctip-root .ctip-nearby { display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px; }
-#ctip-root .ctip-nearby > section { background:var(--ctip-card);border-radius:8px;padding:7px 9px;min-width:0; }
-#ctip-root .ctip-nearby ul { padding:0;list-style:none;max-height:110px;overflow:auto;margin:4px 0; }
-#ctip-root .ctip-status { margin-top:6px; }
-#ctip-root .ctip-game { border-top:1px solid var(--ctip-line);padding-top:8px;margin-top:8px;max-height:230px;overflow:auto; }
+#ctip-root .ctip-nearby { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:5px; }
+#ctip-root .ctip-nearby > section { background:var(--ctip-card);border-radius:7px;padding:4px 8px;min-width:0;line-height:1.35; }
+#ctip-root .ctip-nearby ul { padding:0;list-style:none;max-height:90px;overflow:auto;margin:1px 0 0; }
+#ctip-root .ctip-nearby li { color:var(--ctip-text);background:none;list-style:none;padding:0;margin:0;overflow-wrap:anywhere; }
+#ctip-root .ctip-status { padding:5px 9px;color:#ffdf8b; }
+#ctip-root .ctip-game { border-top:1px solid var(--ctip-line);padding:6px 9px;max-height:230px;overflow:auto; }
+#ctip-root .ctip-npcs { margin:5px 5px 0; }
+/* Torn's table rules can set black text on individual cells on iPad.
+   Keep both the foreground and the WebKit fill explicit on our table. */
+#ctip-panel[data-kind="finds"] .ctip-table-wrap table { font-variant-numeric:tabular-nums;border-spacing:0; }
+#ctip-panel[data-kind="finds"] .ctip-table-wrap table tr > th,
+#ctip-panel[data-kind="finds"] .ctip-table-wrap table tr > td {
+  color:#f4f9ff !important;-webkit-text-fill-color:currentColor !important;background:#192b39 !important;
+  opacity:1 !important;text-shadow:none !important;padding:7px 5px;vertical-align:middle;
+}
+#ctip-panel[data-kind="finds"] .ctip-table-wrap table tr:nth-child(even) > td { background:#223949 !important; }
+#ctip-panel[data-kind="finds"] .ctip-table-wrap table tr > th { color:#abe9ff !important;background:#0d1e2b !important; }
+#ctip-panel[data-kind="finds"] .ctip-table-wrap table tr > td:last-child { color:#b2f9d9 !important;font-weight:600; }
+#ctip-panel[data-kind="finds"] .ctip-table-wrap tr > :not(:first-child) { text-align:right; }
+#ctip-panel[data-kind="finds"] .ctip-table-wrap tr > :first-child { overflow-wrap:anywhere; }
 #ctip-root .ctip-game h4 { margin:0 0 6px;font-size:15px;color:var(--ctip-accent); }
 #ctip-root .ctip-game p { margin:4px 0; }
 #ctip-root .ctip-phrase { display:inline-block;padding:5px 8px;margin:3px;border:1px solid #78d4ec;border-radius:6px;white-space:pre-wrap; }
 #ctip-panel .ctip-table-wrap { overflow:auto; }
+#ctip-panel[data-kind="finds"] summary { line-height:44px;cursor:pointer;color:var(--ctip-muted); }
 #ctip-panel table { width:100%;border-collapse:collapse;font:inherit; }
 #ctip-panel th,#ctip-panel td { text-align:left;padding:8px 5px;border-bottom:1px solid var(--ctip-line);white-space:nowrap; }
 #ctip-panel th:first-child,#ctip-panel td:first-child { white-space:normal;min-width:105px; }
 #ctip-panel .ctip-guides { display:grid;gap:8px;margin:12px 0; }
-.items-layer .ct-item[data-ctip-highlight]::after, .ct-user.npc[data-ctip-highlight]::after { content:'';position:absolute;inset:-4px;border:3px solid var(--ctip-highlight,#ffe779);border-radius:50%;box-shadow:0 0 8px var(--ctip-highlight,#ffe779);pointer-events:none;z-index:15; }
-.ctip-pulse .items-layer .ct-item[data-ctip-highlight]::after, .ctip-pulse .ct-user.npc[data-ctip-highlight]::after { animation:ctip-ring 2s ease-in-out infinite; }
+.items-layer .ct-item[data-ctip-highlight]::after { content:'';position:absolute;inset:-4px;border:3px solid var(--ctip-highlight,#ffe779);border-radius:50%;box-shadow:0 0 8px var(--ctip-highlight,#ffe779);pointer-events:none;z-index:15; }
+.ctip-pulse .items-layer .ct-item[data-ctip-highlight]:not([data-ctip-highlight$="_chest"])::after { animation:ctip-ring 2s ease-in-out infinite; }
+/* Only the halo moves. The chest and its tap target stay in place. */
+.items-layer .ct-item[data-ctip-highlight][data-ctip-ready]::after {
+  outline:2px solid #112b32;border-color:#fff;box-shadow:0 0 0 5px #17d4b3,0 0 0 7px #103039;
+  animation:ctip-chest-ready 1.45s ease-in-out infinite;
+}
+@keyframes ctip-chest-ready {
+  50% { border-color:#61ffda;box-shadow:0 0 0 2px #103039,0 0 0 8px #54ffdebb,0 0 14px 10px #17d4b388; }
+}
+@media (prefers-reduced-motion:reduce) { .items-layer .ct-item[data-ctip-ready]::after { animation:none !important; } }
+#ctip-root .ctip-nearby .ctip-ready { color:#afffe7 !important;-webkit-text-fill-color:currentColor !important;font-weight:650; }
 @keyframes ctip-ring { 50% { box-shadow:0 0 14px 4px var(--ctip-highlight,#ffe779); } }
+[data-ctip-ginger] { touch-action:none !important;touch-action:pinch-zoom !important;overscroll-behavior:contain;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none; }
+[data-ctip-ginger] img { -webkit-user-drag:none; }
 .ctip-wreath img[alt='christmas wreath'], .ctip-snowball div[class^='moving-block'] img[alt^='santa'] { opacity:.08 !important; }
 /* Keep the actual controls clickable. The inset outline stays visible if the
    game's tile artwork covers its background or clips its children. */
@@ -923,7 +974,6 @@ const CT_CSS = `#ctip-root, #ctip-panel { --ctip-bg:#172431;--ctip-card:#213342;
 #ctip-root .ctip-garland-plan > [data-turns] { background:#ffdf38;color:#171b23;font-weight:800; }
 .ctip-map-frame { pointer-events:none;position:absolute;inset:0;z-index:30;border-style:solid;border-color:#c1d4e8ee;box-sizing:border-box; }
 @media (prefers-reduced-motion:reduce) { .ctip-pulse [data-ctip-highlight]::after { animation:none !important; } }
-@media (max-width:520px) { #ctip-root .ctip-toolbar strong { width:100%; } #ctip-root .ctip-toolbar button { flex:1;padding:8px 10px; } #ctip-root .ctip-nearby { grid-template-columns:1fr; } }
 #ctip-panel .ctip-word-result { overflow-wrap:anywhere; }
 #ctip-panel .ctip-word-suggest { color:var(--ctip-accent);font-weight:600; }
 #ctip-panel[data-kind="hangman"] label, #ctip-panel[data-kind="fixer"] label { display:block;margin:8px 0; }
@@ -1005,10 +1055,23 @@ function ctipReadWordBoard(doc=document) {
 // Word tools never write to a Torn form. They use the same dictionary and
 // candidate rules for the page, the server response and manual entry.
 function ctipHangmanResult(lengths,history) {
-  const candidates = CTPuzzles.hangmanCandidates(ctipAllWords(),lengths,history);
+  const candidates = CTPuzzles.hangmanCandidates(ctipAllWords(),lengths,history,{singleRow:true});
   const letters = CTPuzzles.suggestLetters(candidates,history.map(h => h.letter)).slice(0,5);
+  const words = candidates.filter(word => !word.includes(' '));
+  const phrases = candidates.filter(word => word.includes(' '));
+  const answers = [];
+  if (words.length) answers.push('Possible words ('+words.length+') · '+words.join(', '));
+  if (phrases.length) {
+    let hint = '';
+    if (lengths.length===1 && phrases.length===1) {
+      const phrase = phrases[0];
+      if (phrase.length!==lengths[0]) hint = ' (letters only)';
+      else if (phrase.indexOf(' ')===phrase.lastIndexOf(' ')) hint = ' (space in box '+(phrase.indexOf(' ')+1)+')';
+    }
+    answers.push((phrases.length===1?'Possible phrase':'Possible phrases')+' · '+phrases.join(', ')+hint);
+  }
   return {
-    text:candidates.length ? 'Possible words ('+candidates.length+'): '+candidates.join(', ') : 'No saved word fits. Check the pattern and misses, or add a word in Settings.',
+    text:answers.join(' · ') || 'No saved word fits. Check the pattern and misses, or add a word in Settings.',
     detail:letters.length ? 'Suggested letters: '+letters.map(x => x.letter+' ('+x.count+'/'+x.total+' candidates)').join(' · ') : ''
   };
 }
@@ -1069,8 +1132,52 @@ function ctipDisplayedGame() {
   if (game.type === 'gameWordFixer' && !game.word) return board;
   return game;
 }
+// Let Torn receive the player's own drag. Only the Gingerbread play area
+// guards against page panning. Never cancel touchstart or stop propagation.
+let ctipGingerBoard=null;
+function ctipGingerMove(event) {
+  const board=ctipGingerBoard;
+  if (!board || !ctipState.prefs.gingerDrag || !ctipActive() || event.touches?.length!==1 ||
+      event.target?.closest?.('button,a,input,select,textarea,[role="button"],[contenteditable]')) return;
+  if (event.cancelable) event.preventDefault();
+  // Optional help for a desktop layout that only listens for mouse movement.
+  // Exactly one real finger movement in the board, at the same coordinates.
+  if (!ctipState.prefs.gingerMouse || !event.isTrusted) return;
+  const {clientX,clientY}=event.touches[0],bounds=board.getBoundingClientRect();
+  if (!(clientX>=bounds.left && clientX<=bounds.right && clientY>=bounds.top && clientY<=bounds.bottom)) return;
+  window.dispatchEvent(new MouseEvent('mousemove',{view:window,clientX,clientY}));
+}
+function ctipBindGinger(board) {
+  if (board===ctipGingerBoard) return;
+  if (ctipGingerBoard) {
+    ctipGingerBoard.removeEventListener('touchmove',ctipGingerMove,true);
+    ctipGingerBoard.removeAttribute('data-ctip-ginger');
+  }
+  ctipGingerBoard=board;
+  if (!board) return;
+  board.setAttribute('data-ctip-ginger','');
+  board.addEventListener('touchmove',ctipGingerMove,{capture:true,passive:false});
+}
+function ctipSyncGinger() {
+  if (!ctipState.prefs.gingerDrag || !ctipActive()) {ctipBindGinger(null);return;}
+  const title=document.querySelector('.status-title')?.textContent || '';
+  const named=/\bginger\s*bread\s*(?:m[ae]n)?\b/i.test(title);
+  const {select}=ctipBoardView(document);
+  const wrappers=select(document,CT_BOARD_WRAP+',.status-area-container')
+    .filter(node=>node.closest('#christmastownroot,#ct-wrap,.ct-wrap'));
+  // Prefer the inner game over the surrounding status area.
+  let match=null;
+  for (const node of wrappers) {
+    const layer=node.querySelector('[class*="cookies-layer"]');
+    const basket=node.querySelector('[class*="basket-top"]');
+    if (!(layer && basket) && !(named && (layer || basket || node.matches(CT_BOARD_WRAP)))) continue;
+    if (!match || match.contains(node)) match=node;
+  }
+  ctipBindGinger(match);
+}
 function ctipSyncBoards() {
   if (!document.body || !ctipActive()) return;
+  ctipSyncGinger();
   let clue = null;
   try {
     const board = ctipState.prefs.hangman && ctipReadHangmanBoard(document);
@@ -1096,7 +1203,7 @@ function ctipWordToolsPanel(body,hangman) {
   const main = input(hangman?'Word pattern or lengths':'Scrambled letters',hangman?'_ELL_ or 5':'e.g. FLE');
   const wrong = input('Missed letters','e.g. XZ');
   const help = ctipEl('p',{class:'ctip-muted'},hangman?
-    'Use a dash for each blank and a space between words. You can also start with word lengths such as 5 or 4 3.':
+    'Type a dash for each blank or enter lengths such as 5 or 4 3. A single row also checks phrases. Use spaces for known word breaks.':
     'Enter the letters in any order. Spaces are optional.');
   const stateKey = hangman ? 'manualPattern' : 'manualWord';
   main.value = ctipState[stateKey] || '';wrong.value = hangman ? ctipState.manualMisses : '';
@@ -1155,20 +1262,22 @@ function ctipWordToolsPanel(body,hangman) {
 }
 
 
-const CT_VERSION = '4.0.9';
+const CT_VERSION = '4.0.10';
 const CT_PREFIX = 'ctip:v4:';
 const CT_SETTING_DEFS = [
  ['items','Highlight items','#ffe779'],['gold_chest','Highlight gold chests','#ffe779'],
  ['silver_chest','Highlight silver chests','#c8ddf3'],['bronze_chest','Highlight bronze chests','#eab47b'],
  ['combo_chest','Highlight combination chests','#dfb4ff'],['chest_keys','Highlight keys','#a8ecb6'],
+ ['chestPulse','Pulse combination chests and chests with a matching key'],
  ['highlight_santa','Highlight Santa','#ff884e'],['highlight_npc','Highlight other NPCs','#ff884e'],
  ['npcAlerts','Nearby NPC alerts'],['npcSound','NPC alert sound'],
+ ['gingerDrag','Keep Gingerbread drags on the board'],['gingerMouse','Mirror finger movement to desktop basket controls'],
  ['wreath','Wreath visual helper'],['snowball_shooter','Snowball visual helper'],['santa_clawz','Santa Claws visual helper'],
  ['word_fixer','Word Fixer suggestions'],['hangman','Hangman suggestions'],['typoGame','Typocalypse word display'],
- ['garland','Garland Assembly highlights'],['pulse','Animated highlight rings'],['sound','Item alert sound'],
+ ['garland','Garland Assembly highlights'],['pulse','Animate items, keys and NPCs'],['sound','Item alert sound'],
  ['expanded','Larger map (experimental)'],['extraMask','Extra mask removal'],['frame','Mask the expanded map edges']
 ];
-const CT_DEFAULTS = Object.fromEntries(CT_SETTING_DEFS.map(([key]) => [key,!['pulse','sound','npcSound','expanded','extraMask','frame'].includes(key)]));
+const CT_DEFAULTS = Object.fromEntries(CT_SETTING_DEFS.map(([key]) => [key,!['pulse','sound','npcSound','gingerMouse','expanded','extraMask','frame'].includes(key)]));
 CT_DEFAULTS.colours = Object.fromEntries(CT_SETTING_DEFS.filter(x => x[2]).map(([key,,colour]) => [key,colour]));
 CT_DEFAULTS.npcRange = 5;
 CT_DEFAULTS.guide = 0;
@@ -1256,6 +1365,160 @@ function ctipEl(tag,attributes={},...children) {
 function ctipText(node,text) { if (node && node.textContent !== String(text)) node.textContent = String(text); }
 function ctipButton(text,callback,attributes={}) { return ctipEl('button',{type:'button',...attributes,onclick:callback},text); }
 function ctipAllWords() { return [...new Set([...CT_WORDS,...ctipState.prefs.customWords])]; }
+// Only a CT inventory snapshot or the inventory strip may establish ownership.
+// Never count a loose key in .items-layer, a pickup message or a saved find.
+const CT_KEY_NAMES = {gold_chest:'Gold',silver_chest:'Silver',bronze_chest:'Bronze'};
+const CT_KEY_BARS = '#christmastownroot .items-container, #ct-wrap .items-container, .ct-wrap .items-container, #christmastownroot [class*="inventory___"], #ct-wrap [class*="inventory___"]';
+const CT_KEY_SKIP = '[hidden],[aria-hidden="true"],.items-layer,#map,#world,.map-overview,#ctip-root,#ctip-panel,[class*="chat" i],[class*="ctMiniGameWrapper"]';
+const ctipKeys = {seq:-1,held:{},source:'',screen:null,decreased:{}};
+function ctipKeyImage(src) {
+  if (typeof src!=='string' || !/\/keys\//i.test(src)) return '';
+  let path;
+  try {path=new URL(src,location.href).pathname.toLowerCase();} catch (_) {return '';}
+  const match = path.match(/\/keys\/([^/]+)$/);
+  if (!match) return '';
+  // Torn's CT inventory artwork uses keys-91.png through keys-93.png.
+  const numbered=match[1].match(/^keys-(9[123])\.(?:png|webp|gif)$/);
+  if (numbered) return {91:'bronze_chest',92:'silver_chest',93:'gold_chest'}[numbered[1]];
+  const metal=match[1].match(/(?:^|[-_.])(?:keys?)?(gold(?:en)?|silver|bronze)(?:keys?)?(?:[-_.]|$)/);
+  return metal ? metal[1].replace('golden','gold')+'_chest' : '';
+}
+function ctipKeyName(raw,category=false) {
+  if (typeof raw!=='string' || raw.length>120) return '';
+  const text=raw.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]/g,' ').toLowerCase().trim()
+    .replace(/\s*(?:[×x]\s*\d+|\(\d+\))$/,'').trim();
+  const match=text.match(/^(gold(?:en)?|silver|bronze)\s*(?:chest\s*)?keys?$/) ||
+    (category && text.match(/^(gold(?:en)?|silver|bronze)$/));
+  return match ? match[1].replace('golden','gold')+'_chest' : '';
+}
+function ctipLabelCount(labels) {
+  for (const text of labels) {
+    if (typeof text!=='string') continue;
+    const qty=text.match(/(?:[×x]\s*|\()(\d+)\)?\s*$/i);
+    if (qty) return qty[1];
+  }
+}
+function ctipKeyCount(value) {
+  if (value==null) return 1;
+  const n=String(value).trim().match(/^[x×]?\s*(\d{1,7})\s*[x×]?$/i);
+  return n ? Number(n[1]) : 0;
+}
+function ctipKeyRows(rows) {
+  const held={};
+  for (const item of rows) {
+    if (!item || typeof item!=='object' || item.disabled===true || item.owned===false) continue;
+    const image=ctipKeyImage(item.image?.url || item.image?.src || item.image || item.url);
+    const category=/^(?:chest[_ -]?)?keys?$/i.test(item.category);
+    const kinds=new Set([image,...[item.name,item.title,item.type].map(t=>ctipKeyName(t,category))].filter(Boolean));
+    if (kinds.size!==1) continue;
+    const [key]=kinds;
+    const n=ctipKeyCount(item.quantity ?? item.qty ?? item.amount ?? item.count ?? ctipLabelCount([item.name,item.title]));
+    if (n) held[key]=(held[key] || 0)+n;
+  }
+  return held;
+}
+function ctipReadKeyBar() {
+  const bars=document.querySelectorAll(CT_KEY_BARS);
+  const seen=new Set(),held={};
+  let found=false;
+  for (const bar of bars) {
+    if (bar.closest(CT_KEY_SKIP) || (bar.getClientRects && !bar.getClientRects().length)) continue;
+    found=true;
+    for (const el of bar.querySelectorAll('img,[data-item-name],[data-key-type],[title],[aria-label],[style*="/keys/"]')) {
+      if (el.closest(CT_KEY_SKIP) || (el.getClientRects && !el.getClientRects().length)) continue;
+      let slot=el.closest('li,button,[data-item-id],[data-quantity],[data-count],[data-qty],[data-amount],.item,[class*="item___"],[class*="itemWrapper___"]');
+      if (!slot && el.parentElement && el.parentElement!==bar && el.parentElement.querySelectorAll('img').length===1) slot=el.parentElement;
+      const owner=slot && slot!==bar && bar.contains(slot) ? slot : el;
+      if (seen.has(owner) || el.closest('[disabled],[aria-disabled="true"],.disabled,.empty,[class*="empty___"],[class*="disabled___"]')) continue;
+      const src=el.getAttribute('src') || el.currentSrc || el.style?.backgroundImage?.match(/url\(["']?([^"')]+)["']?\)/)?.[1];
+      const kinds=new Set();let raw=null;
+      const image=ctipKeyImage(src);if (image) kinds.add(image);
+      const labels=[];
+      for (const node of new Set([el,owner])) {
+        for (const attr of ['data-quantity','data-count','data-qty','data-amount']) raw=raw ?? node.getAttribute(attr);
+        for (const attr of ['data-key-type','data-item-name','alt','title','aria-label']) {
+          const text=node.getAttribute(attr);
+          if (text) labels.push(text);
+          const kind=ctipKeyName(text,attr==='data-key-type');if (kind) kinds.add(kind);
+        }
+      }
+      if (kinds.size!==1) continue;
+      const [key]=kinds;
+      const badge=owner.querySelector('[class*="quantity" i],[class*="amount" i],[class*="count" i],.qty');
+      raw=raw ?? badge?.textContent ?? ctipLabelCount(labels);
+      const n=ctipKeyCount(raw);
+      seen.add(owner);
+      if (n) held[key]=Math.max(held[key] || 0,n);
+    }
+  }
+  return found ? held : null;
+}
+function ctipKeyStatus() {
+  const names=Object.keys(CT_KEY_NAMES).filter(k=>ctipKeys.held[k]).map(k=>CT_KEY_NAMES[k]);
+  return 'Keys detected · '+(names.join(', ') || 'None confirmed')+(ctipKeys.source?' · '+ctipKeys.source:'');
+}
+function ctipStoreKeys(held,source) {
+  ctipKeys.source=source;ctipKeys.held=held;
+  if (ctipState.panel?.dataset.kind==='settings') ctipText(ctipState.panel.querySelector('[data-key-status]'),ctipKeyStatus());
+  ctipRenderNearby();
+}
+function ctipSameKeys(a,b) {
+  return a===b || Boolean(a && b && Object.keys(CT_KEY_NAMES).every(k=>a[k]===b[k]));
+}
+function ctipSyncKeys() {
+  const bar=ctipReadKeyBar(),before=ctipKeys.screen;
+  if (ctipSameKeys(bar,before)) return;
+  ctipKeys.screen=bar;
+  if (!bar) {
+    if (ctipKeys.source==='Inventory bar') ctipStoreKeys({},'');
+    return;
+  }
+  // An empty or paged strip first mounting cannot disprove a server count.
+  if (before===null && !Object.keys(bar).length && ctipKeys.source==='Game reply') return;
+  const held={...ctipKeys.held};
+  for (const key of Object.keys(CT_KEY_NAMES)) {
+    if (bar[key]===before?.[key]) continue;
+    if ((bar[key] || 0)<before?.[key]) ctipKeys.decreased[key]=Date.now();
+    if (bar[key]) held[key]=bar[key];else delete held[key];
+  }
+  ctipStoreKeys(held,'Inventory bar');
+}
+function ctipKeyReply(action,payload,seq,startedAt) {
+  // A move can finish before initMap. Sequence the inventory independently.
+  if (seq<ctipKeys.seq || !['initMap','move','openChest'].includes(action)) return;
+  const layers=[payload.data,payload].filter(v=>v && typeof v==='object');
+  if (layers.some(v=>v.error || v.success===false || /^(?:fail(?:ed|ure)?|error|denied)$/i.test(v.status))) return;
+  const rows=layers.flatMap(v=>[v.mapData?.inventory,v.inventory]).find(Array.isArray);
+  if (rows) {
+    ctipKeys.seq=seq;ctipKeys.screen=ctipReadKeyBar();ctipKeys.decreased={};
+    ctipStoreKeys(ctipKeyRows(rows),'Game reply');
+  } else if (action==='initMap') {
+    ctipKeys.seq=seq;ctipKeys.screen=null;ctipKeys.decreased={};ctipStoreKeys({},'');ctipSyncKeys();
+  } else if (action==='openChest' && layers.some(v=>v.success===true || v.status==='success')) {
+    ctipKeys.seq=seq;
+    // Do not light a second chest with a spent key. If the reply has no
+    // inventory, use an updated bar or wait for the next confirmation.
+    ctipSyncKeys();
+    const p=ctipNpcPlayer();
+    const chest=p && ctipState.nearby.find(row=>row.chest && row.x===p.x && row.y===p.y);
+    const key=chest?.key;
+    if (key==='combo_chest') return;
+    const held={...ctipKeys.held};
+    const changed=Object.keys(ctipKeys.decreased).filter(k=>ctipKeys.decreased[k]>=startedAt);
+    if (changed.includes(key) || (!CT_KEY_NAMES[key] && changed.length)) return;
+    if (!CT_KEY_NAMES[key]) {ctipStoreKeys({},'Waiting for inventory');return;}
+    if (held[key]>1) held[key]--;else delete held[key];
+    ctipStoreKeys(held,'Chest opened');
+  }
+}
+function ctipChestReady(key) {
+  return key==='combo_chest' || Boolean(CT_KEY_NAMES[key] && ctipKeys.held[key]);
+}
+function ctipChestPulse(node,key) {
+  const ready=ctipState.prefs.chestPulse && ctipState.prefs[key] && ctipChestReady(key);
+  if (ready && !node.hasAttribute('data-ctip-ready')) node.setAttribute('data-ctip-ready','');
+  else if (!ready && node.hasAttribute('data-ctip-ready')) node.removeAttribute('data-ctip-ready');
+}
 function ctipDescribeImage(src) {
   let path;
   try { path = new URL(src,location.href).pathname.toLowerCase(); } catch (_) { return {key:'items',name:'Mystery gift',rank:9}; }
@@ -1266,13 +1529,16 @@ function ctipDescribeImage(src) {
     if (/\/3\.gif$/.test(path)) return {key:'bronze_chest',name:'Bronze chest',rank:3};
     return {key:null,name:'Chest (type unknown)',rank:4};
   }
-  if (path.includes('/keys/')) return {key:'chest_keys',name:path.includes('bronze')?'Bronze key':path.includes('silver')?'Silver key':path.includes('gold')?'Gold key':'Key',rank:7};
+  if (path.includes('/keys/')) {
+    const metal=CT_KEY_NAMES[ctipKeyImage(path)];
+    return {key:'chest_keys',name:metal?metal+' key':'Key',rank:7};
+  }
   return {key:'items',name:'Mystery gift',rank:8};
 }
-function ctipSetHighlight(node,key) {
+function ctipSetHighlight(node,key,override) {
   if (key && ctipState.prefs[key]) {
     if (node.getAttribute('data-ctip-highlight') !== key) node.setAttribute('data-ctip-highlight',key);
-    const colour = ctipState.prefs.colours[key];
+    const colour = override || ctipState.prefs.colours[key];
     if (node.style.getPropertyValue('--ctip-highlight') !== colour) node.style.setProperty('--ctip-highlight',colour);
   } else if (node.hasAttribute('data-ctip-highlight')) {
     node.removeAttribute('data-ctip-highlight');node.style.removeProperty('--ctip-highlight');
@@ -1319,12 +1585,13 @@ function ctipSyncIcons(rows,hasLayer) {
   ctipSaveNearby(rows,hasLayer ? 'icons' : '');
 }
 function ctipHighlight() {
+  ctipSyncKeys();
   const icons = [];
   document.querySelectorAll('.items-layer .ct-item').forEach(node => {
     const img = node.querySelector('img');
     const src = img?.getAttribute('src') || img?.currentSrc || '';
     const info = src ? ctipDescribeImage(src) : null;
-    ctipSetHighlight(node,info?.key);
+    ctipSetHighlight(node,info?.key);ctipChestPulse(node,info?.key);
     if (!info || node.closest('[hidden]') || node.style.display === 'none' || node.style.visibility === 'hidden') return;
     icons.push({...info,...ctipIconPosition(node,img),chest:info.rank <= 4});
   });
@@ -1335,7 +1602,8 @@ function ctipHighlight() {
 // clarify the position or name of a marker but cannot create an alert alone.
 const CT_NPC_SELECTOR = '.ct-user.npc, .users-layer .npc';
 const CT_NPC_IGNORE = '[hidden],[aria-hidden="true"],#ctip-root,#ctip-panel,[class*="ctMiniGameWrapper"],.items-layer,[class*="chat" i]';
-const CT_NPC_LABELS = {avoid:'Avoid',approach:'Approach',check:'Check'};
+const CT_NPC_LABELS = {avoid:'Avoid',approach:'Approach',check:'Caution'};
+const CT_NPC_COLOURS = {avoid:'#ff4055',approach:'#25e687',check:'#ffb52e'};
 const CT_NPC_ORDER = {avoid:0,approach:1,check:2};
 const ctipNpcs = {
   player:null,map:'',details:[],nearby:[],signature:'',present:new Set(),alerts:new Map(),
@@ -1406,12 +1674,44 @@ function ctipNpcMatch(id,pos) {
     pos && row.pos && pos.x===row.pos.x && pos.y===row.pos.y);
   return matches.length===1 ? matches[0] : null;
 }
-function ctipNpcVisible(node) {
+// On some CT maps the marker is only a zero-size origin. Centre the ring
+// on its actual artwork in local CSS pixels, including on a scaled map.
+function ctipNpcAnchor(node) {
+  const box = node.getBoundingClientRect?.();
+  const art = node.querySelector('img,svg')?.getBoundingClientRect?.();
+  const hasArt = art && art.width>0 && art.height>0;
+  let x = (node.clientWidth || 30)/2, y = (node.clientHeight || 30)/2;
+  if (hasArt && box) {
+    let parent = node;
+    while (parent && !(parent.offsetWidth && parent.offsetHeight)) parent = parent.offsetParent;
+    const rect = parent?.getBoundingClientRect?.();
+    const sx = rect?.width ? rect.width/parent.offsetWidth : 1;
+    const sy = rect?.height ? rect.height/parent.offsetHeight : 1;
+    x = (art.left-box.left+art.width/2)/sx-(node.clientLeft || 0);
+    y = (art.top-box.top+art.height/2)/sy-(node.clientTop || 0);
+  }
+  return {x:Math.round(x),y:Math.round(y),box:hasArt?art:box};
+}
+function ctipClearNpcRing(node) {
+  if (!node.hasAttribute('data-ctip-npc')) return;
+  node.removeAttribute('data-ctip-npc');
+  node.style.removeProperty('--ctip-npc-x');node.style.removeProperty('--ctip-npc-y');
+}
+function ctipNpcRing(node,key,action,anchor) {
+  ctipSetHighlight(node,key,CT_NPC_COLOURS[action]);
+  if (!ctipState.prefs[key]) {ctipClearNpcRing(node);return;}
+  if (node.getAttribute('data-ctip-npc')!==action) node.setAttribute('data-ctip-npc',action);
+  for (const axis of ['x','y']) {
+    const prop = '--ctip-npc-'+axis, value = anchor[axis]+'px';
+    if (node.style.getPropertyValue(prop)!==value) node.style.setProperty(prop,value);
+  }
+}
+function ctipNpcVisible(node,box) {
   if (node.closest(CT_NPC_IGNORE) || node.closest('.npc .npc') || node.getClientRects?.().length===0) return false;
   const style = document.defaultView?.getComputedStyle(node) || node.style;
   if (style?.display==='none' || style?.visibility==='hidden' || style?.opacity==='0') return false;
   const map = node.closest('.map-overview, .user-map-container');
-  const bounds = map?.getBoundingClientRect?.(), box = node.getBoundingClientRect?.();
+  const bounds = map?.getBoundingClientRect?.();
   if (bounds && box && bounds.width && bounds.height && box.width && box.height &&
       (box.right<=bounds.left || box.bottom<=bounds.top || box.left>=bounds.right || box.top>=bounds.bottom)) return false;
   return true;
@@ -1537,8 +1837,9 @@ function ctipScanNpcs() {
     const pos = ctipNpcPosition(node);
     const details = ctipNpcMatch(id,pos);
     const {highlight,advice,confirmed} = ctipNpcIdentity(node,details);
-    ctipSetHighlight(node,highlight);
-    if (!watch || !advice || !ctipNpcVisible(node)) continue;
+    const anchor = ctipNpcAnchor(node);
+    ctipNpcRing(node,highlight,advice?.[0] || 'check',anchor);
+    if (!watch || !advice || !ctipNpcVisible(node,anchor.box)) continue;
     const actual = pos || details?.pos;
     const where = ctipNpcLocation(player,actual,prefs.npcRange);
     if (!where) continue;
@@ -1553,7 +1854,7 @@ function ctipScanNpcs() {
       location:where.text,distance:where.distance});
   }
   if (!area) return;
-  area.hidden = !watch;
+  area.hidden = !watch || !rows.length;
   rows.sort((a,b) => CT_NPC_ORDER[a.action]-CT_NPC_ORDER[b.action] || a.distance-b.distance || a.name.localeCompare(b.name));
   s.nearby = rows;
   const signature = JSON.stringify([Boolean(watch),prefs.npcRange,rows]);
@@ -1585,22 +1886,43 @@ function ctipApplyPrefs() {
   ctipSyncBoards();ctipMarkGarland();ctipRenderGame();ctipResizeMap();ctipUpdateStatus();
   ctipState.root?.querySelector('[data-action="map"]')?.setAttribute('aria-pressed',String(ctipState.prefs.expanded));
 }
+function ctipTool(key,icon,name,callback,attributes={}) {
+  return ctipButton(ctipEl('span',{'aria-hidden':'true'},icon),callback,
+    {'data-action':key,title:name,'aria-label':name,...attributes});
+}
+function ctipToolbar(root) {
+  const tools = ctipEl('div',{class:'ctip-tools',role:'group','aria-label':'Helper tools'});
+  const heading = ctipEl('strong',{title:'CT Helper · v'+CT_VERSION},'CT Helper',ctipEl('small',{},' · v'+CT_VERSION));
+  const panel = (key,icon,name) => {
+    const button = ctipTool(key,icon,name,() => ctipOpenPanel(key),{'aria-haspopup':'dialog','aria-expanded':'false'});
+    if (key==='finds') button.append(ctipEl('span',{'data-find-count':true,'aria-hidden':'true',hidden:true}));
+    tools.append(button);
+  };
+  panel('chest','🗃️','Combination chest');
+  panel('hangman','🪢','Hangman');
+  panel('fixer','🔤','Word Fixer');
+  panel('guides','📖','Snow globe guides');
+  tools.append(ctipTool('map','🏞️','Larger map',() => {
+    ctipState.prefs.expanded = !ctipState.prefs.expanded;ctipSavePrefs();ctipApplyPrefs();
+  },{'aria-pressed':String(ctipState.prefs.expanded)}));
+  panel('finds','📦','Finds');
+  panel('settings','⚙️','Settings');
+  tools.append(ctipTool('details','','Hide details',event => {
+    const section = root.querySelector('.ctip-nearby'),button = event.currentTarget;
+    section.hidden = !section.hidden;
+    const label = section.hidden?'Show details':'Hide details';
+    button.title = label;button.setAttribute('aria-label',label);
+    button.setAttribute('aria-expanded',String(!section.hidden));
+  },{'aria-controls':'ctip-nearby','aria-expanded':'true'}));
+  return ctipEl('div',{class:'ctip-toolbar'},heading,tools);
+}
 function ctipRoot() {
   if (!document.body || ctipState.stopped) return;
   const container = document.querySelector('#christmastownroot [class^="appCTContainer"], #christmastownroot, #ct-wrap, .ct-wrap');
   if (!ctipState.root) {
     const root = ctipEl('section',{id:'ctip-root','aria-label':'Christmas Town Helper'});
-    const bar = ctipEl('div',{class:'ctip-toolbar'},ctipEl('strong',{},'CT Helper · v'+CT_VERSION));
-    for (const [name,key] of [['Chest','chest'],['Hangman','hangman'],['Word Fixer','fixer'],['Guides','guides'],['Finds','finds'],['Settings','settings']]) bar.append(ctipButton(name,() => ctipOpenPanel(key),{'data-action':key}));
-    bar.append(ctipButton('Larger map',() => {
-      ctipState.prefs.expanded = !ctipState.prefs.expanded;ctipSavePrefs();ctipApplyPrefs();
-    },{'data-action':'map','aria-pressed':String(ctipState.prefs.expanded)}));
-    bar.append(ctipButton('Hide details',event => {
-      const hide = !root.querySelector('.ctip-nearby').hidden;
-      root.querySelector('.ctip-nearby').hidden = hide;
-      event.currentTarget.textContent = hide ? 'Show details' : 'Hide details';
-    }));
-    root.append(bar,ctipEl('div',{class:'ctip-status ctip-muted',role:'status'}),ctipEl('div',{class:'ctip-npcs',hidden:true,'aria-label':'Nearby NPCs'}),ctipEl('div',{class:'ctip-nearby'}),ctipEl('div',{class:'ctip-game',hidden:true,'aria-live':'polite'}));
+    const bar = ctipToolbar(root);
+    root.append(bar,ctipEl('div',{class:'ctip-status ctip-muted',role:'status'}),ctipEl('div',{class:'ctip-npcs',hidden:true,'aria-label':'Nearby NPCs'}),ctipEl('div',{class:'ctip-nearby',id:'ctip-nearby'}),ctipEl('div',{class:'ctip-game',hidden:true,'aria-live':'polite'}));
     ctipState.root = root;
     ctipPaintFinds();ctipRenderNearby();ctipRenderGame();
   }
@@ -1622,15 +1944,23 @@ function ctipUpdateStatus() {
   else if (!ctipStorageOK) status = 'Some settings may last only for this tab. Check Finds for its save status.';
   else if (ctipState.network?.stats.observed) status = 'Connected · '+ctipState.network.stats.lastTransport.toUpperCase()+' · spawn bonus '+ctipState.spawn+'% · speed bonus '+ctipState.speed+'%';
   else status = 'Ready';
+  const routine = status === 'Ready' || status.startsWith('Connected');
   if (ctipState.nearbySource === 'icons') status += ' · Reading map icons · '+ctipState.nearby.length+' nearby';
   if (ctipState.nearby.some(item => item.estimated)) status += ' · ≈ estimated position';
   if (ctipState.mapMessage) status += ' · '+ctipState.mapMessage;
-  ctipText(ctipState.root.querySelector('.ctip-status'),status);
+  const line = ctipState.root.querySelector('.ctip-status');
+  if (line) {
+    const hide = routine && !ctipState.mapMessage;
+    if (line.hidden!==hide) line.hidden = hide;
+    ctipText(line,routine ? ctipState.mapMessage : status);
+  }
+  ctipState.lastStatus = status;
+  if (ctipState.panel?.dataset.kind==='settings') ctipText(ctipState.panel.querySelector('[data-map-status]'),status);
   if (ctipState.panel?.dataset.kind==='finds') ctipText(ctipState.panel.querySelector('[data-find-diagnostic]'),ctipFindDiagnostic());
 }
 function ctipRenderNearby() {
   const area = ctipState.root?.querySelector('.ctip-nearby');if (!area) return;
-  const signature = JSON.stringify([ctipState.nearbySource,ctipState.nearby]);
+  const signature = JSON.stringify([ctipState.nearbySource,ctipState.nearby,ctipKeys.held]);
   if (ctipState.nearbyRender === signature && area.childElementCount === 2) return;
   ctipState.nearbyRender = signature;
   area.replaceChildren();
@@ -1641,7 +1971,9 @@ function ctipRenderNearby() {
     for (const item of matching) {
       const position = Number.isFinite(item.x) && Number.isFinite(item.y)
         ? (item.estimated ? ' ≈ ' : ' at ')+item.x+', '+item.y : '';
-      list.append(ctipEl('li',{},item.name+position));
+      const ready=isChest && ctipChestReady(item.key);
+      const suffix=ready ? (item.key==='combo_chest' ? ' · Code' : ' · Key held') : '';
+      list.append(ctipEl('li',{class:ready?'ctip-ready':''},item.name+position+suffix));
     }
     area.append(ctipEl('section',{},ctipEl('b',{},label),list));
   }
@@ -1658,6 +1990,7 @@ function ctipOpenPanel(kind) {
     ctipClampPanel();
   },{'aria-label':'Collapse or expand panel','aria-expanded':'true','data-minimise':true}),ctipButton('×',ctipClosePanel,{'aria-label':'Close panel'}));
   panel.append(head,ctipEl('div',{class:'ctip-body'}));document.body.append(panel);ctipState.panel = panel;
+  ctipState.root?.querySelector('[data-action="'+kind+'"]')?.setAttribute('aria-expanded','true');
   ctipState.panelCleanup = ctipDraggable(panel,head.querySelector('.ctip-drag'));
   ({chest:ctipChestPanel,hangman:ctipHangmanPanel,fixer:ctipWordFixerPanel,guides:ctipGuidePanel,finds:ctipFindsPanel,settings:ctipSettingsPanel})[kind](panel.querySelector('.ctip-body'));
   ctipClampPanel();head.querySelector('button').focus({preventScroll:true});
@@ -1668,7 +2001,10 @@ function ctipClosePanel() {
   const kind = ctipState.panel?.dataset.kind;
   ctipState.panelCleanup?.();ctipState.panelCleanup = null;
   ctipState.panel?.remove();ctipState.panel = null;
-  if (kind) ctipState.root?.querySelector('[data-action="'+kind+'"]')?.focus({preventScroll:true});
+  if (kind) {
+    const button = ctipState.root?.querySelector('[data-action="'+kind+'"]');
+    button?.setAttribute('aria-expanded','false');button?.focus({preventScroll:true});
+  }
 }
 function ctipViewport() {
   const view = window.visualViewport;
@@ -2020,7 +2356,13 @@ function ctipFindStatus() {
 function ctipPaintFinds(table=false) {
   if (ctipState.stopped) return;
   const count = Object.values(ctipState.finds.items).reduce((sum,item) => sum+item.count,0);
-  ctipText(ctipState.root?.querySelector('[data-action="finds"]'),'Finds'+(count?' ('+count+')':''));
+  const button = ctipState.root?.querySelector('[data-action="finds"]');
+  if (button) {
+    const label = 'Finds'+(count?' ('+count+')':'');
+    button.setAttribute('aria-label',label);button.setAttribute('title',label);
+    const badge = button.querySelector('[data-find-count]');
+    if (badge) {badge.hidden = !count;ctipText(badge,count>99?'99+':count);}
+  }
   const panel = ctipState.panel;
   if (panel?.dataset.kind==='finds') {
     const body = panel.querySelector('.ctip-body');
@@ -2153,15 +2495,15 @@ function ctipFindDiagnostic() {
     ' · Pickup check '+(ctipAwardsArmed?'active':'waiting for play');
 }
 function ctipFindsPanel(body) {
+  const showChecks = Boolean(body.querySelector?.('details[open]'));
   body.replaceChildren(ctipEl('strong',{role:'status','data-find-status':true},ctipFindStatus()),
-    ctipEl('p',{class:'ctip-muted'},ctipLedger.last || 'Looking for item awards in game replies and on screen.'),
-    ctipEl('p',{class:'ctip-muted','data-find-diagnostic':true},ctipFindDiagnostic()),
-    ctipEl('p',{class:'ctip-muted'},'Counts confirmed pickups in this browser. Prices are cached estimates.'));
+    ctipEl('p',{class:'ctip-muted'},ctipLedger.last || 'Waiting for a confirmed pickup.'),
+    ctipEl('p',{class:'ctip-muted'},'Prices are cached estimates.'));
   const entries = Object.entries(ctipState.finds.items).map(([id,item]) => {
     const metadata = ctipState.prices[id];return {id,name:item.name || metadata?.name || 'Item '+id,count:item.count,value:metadata?.value};
   }).sort((a,b) => ((b.value ?? -1)*b.count)-((a.value ?? -1)*a.count) || a.name.localeCompare(b.name));
   let total = 0,pricedCount = 0,count = 0;
-  const table = ctipEl('table',{},ctipEl('thead',{},ctipEl('tr',{},['Item','Qty','Each (cached)','Total'].map(text => ctipEl('th',{},text)))));
+  const table = ctipEl('table',{},ctipEl('thead',{},ctipEl('tr',{},['Item','Qty','Each','Total'].map(text => ctipEl('th',{scope:'col'},text)))));
   const tbody = ctipEl('tbody');
   for (const item of entries) {
     count += item.count;const priced = Number.isFinite(item.value);
@@ -2171,6 +2513,8 @@ function ctipFindsPanel(body) {
   table.append(tbody);
   if (entries.length) body.append(ctipEl('div',{class:'ctip-table-wrap'},table),ctipEl('p',{},count+' items · '+pricedCount+' with cached prices'),ctipEl('p',{},'Known-price subtotal: $'+total.toLocaleString('en-GB')));
   else body.append(ctipEl('p',{},'No items recorded yet.'));
+  body.append(ctipEl('details',{open:showChecks},ctipEl('summary',{},'Pickup details'),
+    ctipEl('p',{class:'ctip-muted','data-find-diagnostic':true},ctipFindDiagnostic())));
   const msg = ctipEl('p',{role:'status'});
   const name = ctipEl('input',{type:'text',placeholder:'Item name',maxlength:120,'aria-label':'Missed item name',autocomplete:'off'});
   const qty = ctipEl('input',{type:'number',min:1,max:1000000,step:1,value:1,inputmode:'numeric','aria-label':'Quantity'});
@@ -2190,13 +2534,13 @@ function ctipFindsPanel(body) {
   body.append(ctipEl('div',{class:'ctip-row'},ctipButton('Export backup',ctipExport),ctipButton('Recheck storage',ctipOpenFinds),ctipButton('Reset finds',() => {resetBox.hidden = false;})),resetBox,msg);
 }
 function ctipSettingsPanel(body) {
-  body.replaceChildren(ctipEl('p',{class:'ctip-muted'},'Changes apply immediately. Settings and finds stay in this browser.'));
+  body.replaceChildren(ctipEl('p',{class:'ctip-muted'},'🗃️ Chest · 🪢 Hangman · 🔤 Word Fixer · 📖 Guides · 🏞️ Larger map · 📦 Finds · ⚙️ Settings. Changes apply immediately.'));
   for (const [key,label,colour] of CT_SETTING_DEFS) {
     const input = ctipEl('input',{type:'checkbox','aria-label':label});input.checked = ctipState.prefs[key];
     const labelID = 'ctip-pref-'+key;
     input.id = labelID;
     const row = ctipEl('div',{class:'ctip-setting'},input,ctipEl('label',{for:labelID},label));
-    if (colour) {
+    if (colour && key!=='highlight_santa' && key!=='highlight_npc') {
       const picker = ctipEl('input',{type:'color',value:ctipState.prefs.colours[key],'aria-label':label+' colour'});
       picker.addEventListener('input',() => {ctipState.prefs.colours[key] = picker.value;ctipSavePrefs();ctipApplyPrefs();});row.append(picker);
     }
@@ -2205,6 +2549,12 @@ function ctipSettingsPanel(body) {
       if (key === 'expanded' || key === 'extraMask' || key === 'frame') ctipText(mapCheck,ctipMapCheck());
       if ((key === 'sound' || key === 'npcSound') && input.checked) ctipEnableAudio();
     });body.append(row);
+    if (key==='chestPulse') {
+      body.append(ctipEl('p',{class:'ctip-muted','data-key-status':true},ctipKeyStatus()));
+    }
+    if (key==='gingerMouse') {
+      body.append(ctipEl('p',{class:'ctip-muted'},'Leave mirroring off unless the page stays still but the basket ignores your finger. It mirrors each drag as a mouse move inside Gingerbread only.'));
+    }
     if (key==='npcSound') {
       const range = ctipEl('select',{'aria-label':'NPC alert range'});
       for (const n of [3,5,7,0]) range.append(ctipEl('option',{value:n},n?n+' squares in each direction':'All visible NPCs'));
@@ -2213,7 +2563,7 @@ function ctipSettingsPanel(body) {
         ctipState.prefs.npcRange = Number(range.value);ctipSavePrefs();ctipScanNpcs();
       });
       body.append(ctipEl('label',{},'NPC alert range',range),
-        ctipEl('p',{class:'ctip-muted'},'Red means avoid. Green suggests an approach. Amber means check first. Look for a prompt in Torn to confirm you can interact. Without coordinates, alerts use the visible map.'),
+        ctipEl('p',{class:'ctip-muted'},'🔴 Avoid · 🟢 Approach · 🟠 Caution. Look for a prompt in Torn to confirm you can interact. Without coordinates, alerts use the visible map.'),
         ctipEl('p',{class:'ctip-muted'},'Map markers seen at last check · '+ctipNpcs.observed+' NPCs · '+ctipNpcs.nearby.length+' alerts'));
     }
   }
@@ -2254,7 +2604,7 @@ function ctipSettingsPanel(body) {
   body.append(ctipEl('h4',{},'Backup and transfer'),ctipButton('Export settings and finds',ctipExport),ctipEl('p',{class:'ctip-muted'},'You can import the JSON backup into another browser. Chest history is kept locally but is not transferred.'),file,importStatus,pending);
   const stats = ctipState.network?.stats;
   body.append(ctipEl('p',{class:'ctip-muted'},'Nearby list · '+(ctipState.nearbySource || 'no map')+' · '+ctipState.nearby.length+' items · Map replies '+(stats?.mapReplies || 0)+' · Game replies '+(stats?.gameReplies || 0)+' · Skipped '+(stats?.skipped || 0)));
-  body.append(ctipEl('h4',{},'Status'),ctipEl('p',{class:'ctip-muted'},'Version '+CT_VERSION+' · fetch hook '+(stats?.fetchInstalled?'ready':'unavailable')+' · XHR hook '+(stats?.xhrInstalled?'ready':'unavailable')+' · responses seen '+(stats?.observed || 0)),ctipEl('p',{class:'ctip-muted'},ctipState.lastDiagnostic || 'No observer errors recorded.'),ctipButton('Reset panel position',() => {
+  body.append(ctipEl('h4',{},'Status'),ctipEl('p',{class:'ctip-muted','data-map-status':true},ctipState.lastStatus),ctipEl('p',{class:'ctip-muted'},'Version '+CT_VERSION+' · fetch hook '+(stats?.fetchInstalled?'ready':'unavailable')+' · XHR hook '+(stats?.xhrInstalled?'ready':'unavailable')+' · responses seen '+(stats?.observed || 0)),ctipEl('p',{class:'ctip-muted'},ctipState.lastDiagnostic || 'No observer errors recorded.'),ctipButton('Reset panel position',() => {
     if (!ctipState.panel) return;
     ctipState.panel.style.left = Math.max(10,innerWidth-402)+'px';ctipState.panel.style.top = '12px';ctipClampPanel();
   }));
@@ -2507,8 +2857,10 @@ function ctipOnData(event) {
   const data = inner && typeof inner === 'object' && !Array.isArray(inner) &&
     (inner.mapData || inner.progress || inner.tails || inner.tiles || inner.grid || Array.isArray(inner.positions)) ? {...event.data,...inner} : event.data;
   ctipRecordPrizes(event.data,action);
+  ctipKeyReply(action,event.data,seq,event.startedAt);
   if (action === 'move' || action === 'initMap') {
-    if (seq < ctipState.mapSeq) return;ctipState.mapSeq = seq;
+    if (seq < ctipState.mapSeq) {if (seq===ctipKeys.seq) ctipScheduleRefresh();return;}
+    ctipState.mapSeq = seq;
     if (action==='initMap') ctipAwardsArmed = false;
     ctipNpcMap(data.mapData,action==='initMap');
     if (seq >= ctipState.gameSeq) {ctipState.gameSeq = seq;ctipState.chestReport = null;ctipStopGame(true);}
@@ -3011,7 +3363,7 @@ function ctipMutations(records) {
   if (ctipState.started && !ctipState.stopped && ctipState.root && !ctipState.root.isConnected) {ctipScheduleRefresh();return;}
   for (const record of records) {
     const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-    if (record.attributeName === 'style' && !node?.matches('.items-layer .ct-item') && !node?.closest('.npc') &&
+    if (record.attributeName === 'style' && !node?.matches('.items-layer .ct-item') && !node?.closest('.npc') && !node?.closest(CT_KEY_BARS) &&
         !(ctipState.prefs.garland && node?.closest('[class*="tileRow"],[class*="fixedSizeBoard"]'))) continue;
     if (node?.closest('#ctip-root, #ctip-panel, #ctip-npc-toast, .ctip-garland-badge, #ctip-style, #ctip-map-style')) continue;
     const nodes = [...record.addedNodes,...record.removedNodes];
@@ -3021,7 +3373,7 @@ function ctipMutations(records) {
 }
 function ctipVisibility() {
   if (!ctipActive()) {
-    ctipNpcDismiss();ctipNpcs.player = null;ctipNpcs.details = [];
+    ctipBindGinger(null);ctipNpcDismiss();ctipNpcs.player = null;ctipNpcs.details = [];
     ctipAwardsArmed = false;
     clearTimeout(ctipState.refreshTimer);ctipState.refreshTimer = null;
     if (ctipState.garlandController) {
@@ -3042,7 +3394,7 @@ function ctipStartDOM() {
   if (ctipState.stopped || ctipState.started || !document.body) return;ctipState.started = true;
   ctipAddStyles();ctipRoot();ctipApplyPrefs();
   ctipState.observer = new MutationObserver(ctipMutations);
-  ctipState.observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','fill','class','style','hidden','alt','title','role','href','xlink:href','aria-label','aria-hidden','data-name','data-id','data-npc-id','data-npc-name','data-npc-type','data-interactive','data-can-interact','data-interactable','data-x','data-y','data-grid-x','data-grid-y','data-item-id','data-item-name','data-quantity','disabled','aria-disabled','aria-pressed']});
+  ctipState.observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','fill','class','style','hidden','alt','title','role','href','xlink:href','aria-label','aria-hidden','data-name','data-id','data-npc-id','data-npc-name','data-npc-type','data-interactive','data-can-interact','data-interactable','data-count','data-quantity','data-qty','data-amount','data-key-type','data-item-name','disabled','aria-disabled','data-x','data-y','data-grid-x','data-grid-y','data-item-id','data-item-name','data-quantity','disabled','aria-disabled','aria-pressed']});
   document.addEventListener('click',ctipNpcEnableOnTap,true);
   document.addEventListener('pointerdown',ctipArmAwards,true);document.addEventListener('keydown',ctipArmAwards,true);
   window.addEventListener('storage',ctipFindsStorage);window.addEventListener('pagehide',ctipLeaveFinds);
@@ -3057,12 +3409,12 @@ function ctipStartDOM() {
 }
 function ctipKeydown(event) {if (event.key === 'Escape' && ctipState.panel) ctipClosePanel();}
 function ctipStop() {
-  ctipNpcDismiss();
+  ctipBindGinger(null);ctipNpcDismiss();
   ctipState.stopped = true;ctipState.network?.restore();ctipState.observer?.disconnect();
   clearTimeout(ctipState.refreshTimer);clearTimeout(ctipState.resizeTimer);ctipStopGame();ctipClosePanel();ctipState.root?.remove();
   ctipClearMap('');
   for (const id of ['ctip-style','ctip-map-style']) document.getElementById(id)?.remove();
-  document.querySelectorAll('[data-ctip-highlight]').forEach(node => {node.removeAttribute('data-ctip-highlight');node.style.removeProperty('--ctip-highlight');});
+  document.querySelectorAll('[data-ctip-highlight]').forEach(node => {ctipClearNpcRing(node);node.removeAttribute('data-ctip-ready');node.removeAttribute('data-ctip-highlight');node.style.removeProperty('--ctip-highlight');});
   for (const cls of ['ctip-pulse','ctip-wreath','ctip-snowball','ctip-claws']) document.documentElement.classList.remove(cls);
   document.removeEventListener('click',ctipNpcEnableOnTap,true);
   document.removeEventListener('pointerdown',ctipArmAwards,true);document.removeEventListener('keydown',ctipArmAwards,true);

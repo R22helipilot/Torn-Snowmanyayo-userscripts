@@ -25,6 +25,7 @@ class Element {
   constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.events={};this.nodeType=1;}
   addEventListener(key,callback){this.events[key]=callback;}
   setAttribute(key,value){this.attrs[key]=value;if(key==='value') this.value=value;}
+  querySelector(q){return this.all().find(el=>q.slice(1,-1) in el.attrs);}
   replaceChildren(...args){this.children=args;}
   append(...args){this.children.push(...args);}
   get textContent(){return this.children.map(el=>el.textContent).join('');}
@@ -50,6 +51,8 @@ function app(storage=new Map()) {
   const counts=()=>Object.fromEntries(Object.entries(api.state.finds.items).map(([id,item])=>[id,item.count]));
   const show=()=>{
     const panel=new Element('body'),button=new Element('button');
+    const badge=new Element('span');
+    badge.setAttribute('data-find-count','');button.append({textContent:'📦'},badge);
     api.state.root={querySelector:q=>q.includes('data-action="finds"')?button:null};
     api.state.panel={dataset:{kind:'finds'},querySelector:q=>q==='.ctip-body'?panel:panel.all().find(el=>q.slice(1,-1) in el.attrs)};
     api.panel(panel);return {panel,button};
@@ -133,7 +136,8 @@ for (const screenFirst of [false,true]) {
 test('The toolbar, live save status, local total, manual correction, reload and reset agree',()=>{
   const h=app(),{panel,button}=h.show();
   h.reply(pickup(25,2));
-  assert.equal(button.textContent,'Finds (2)');
+  assert.equal(button.attrs['aria-label'],'Finds (2)');
+  assert.equal(button.textContent,'📦2');
   assert.match(panel.textContent,/Saved in this browser/);
   assert.match(panel.textContent,/Game reply/);
   panel.click('Add missed find');
@@ -141,7 +145,8 @@ test('The toolbar, live save status, local total, manual correction, reload and 
   name.value='Bag of sweets';qty.value='-2';panel.click('Add to finds');
   assert.match(panel.textContent,/positive whole/);
   qty.value='3';panel.click('Add to finds');
-  assert.equal(button.textContent,'Finds (5)');
+  assert.equal(button.attrs['aria-label'],'Finds (5)');
+  assert.equal(button.textContent,'📦5');
   assert.match(panel.textContent,/Added by hand/);
   const next=app(h.storage);
   assert.deepEqual(next.counts(),{25:2,'name:bag of sweets':3});
@@ -203,7 +208,8 @@ test('No game replies or item images: a confirmed text-only pickup reaches the t
   h.nodes.push(textNotice('You found a Bottle of Minty Mayhem in Christmas Town!'));
   h.scan();h.scan();
   assert.match(panel.textContent,/On screen · Bottle of Minty Mayhem × 1/);
-  assert.equal(button.textContent,'Finds (1)');
+  assert.equal(button.attrs['aria-label'],'Finds (1)');
+  assert.equal(button.textContent,'📦1');
   assert.equal(h.api.state.network.stats.observed,0);
   h.nodes[0]=textNotice('You find 2x Bag of Chocolate Truffles!');
   h.scan();
